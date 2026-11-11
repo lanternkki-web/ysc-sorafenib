@@ -1,7 +1,4 @@
-# YSC 2027 — การจัดอันดับอนุพันธ์ซอราเฟนิบแบบหลายวัตถุประสงค์
-
-รหัสโครงงาน **29YCSN00571T** · สาขาวิทยาการคอมพิวเตอร์
-(ชีววิทยาเชิงคำนวณและชีวสารสนเทศ)
+#การจัดอันดับอนุพันธ์ซอราเฟนิบแบบหลายวัตถุประสงค์
 
 Design and Development of a Multi-Objective Ranking Method for Sorafenib
 Derivatives against C-RAF and VEGFR2 through Scaffold-Based Molecular Generation
