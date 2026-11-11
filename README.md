@@ -18,7 +18,7 @@ Derivatives against C-RAF and VEGFR2 through Scaffold-Based Molecular Generation
 | 5 | `dock` / `worker` / `benchmark` | ✅ เสร็จ |
 | 6 | `surrogate` — ML regression | ⬜ |
 | 7 | `cascade` + active learning | ⬜ |
-| 8 | `rank` — percentile / RSPI / Pareto | ⬜ |
+| 8 | `rank` — percentile / RSPI / Pareto | ✅ เสร็จ |
 | 9 | `baselines` | ⬜ |
 | 10 | `evaluate` | ⬜ |
 | 11 | `mmp` | ⬜ |
@@ -46,7 +46,7 @@ cd C:\YSC-sorafenib
 python -m pytest -v
 ```
 
-ผลลัพธ์ที่ถูกต้องคือ `202 passed`
+ผลลัพธ์ที่ถูกต้องคือ `235 passed`
 
 ---
 

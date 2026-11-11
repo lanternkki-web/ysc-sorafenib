@@ -1,3 +1,3 @@
-step5-complete (2026-11-11)
-202 tests
-add: dock.py / worker.py / benchmark.py (ligand prep, vina runner, throughput)
+step8-complete (2026-11-11)
+235 tests
+add: rank.py (percentile, RSPI, Pareto x2 verified equal, hypervolume, NSGA-II)
