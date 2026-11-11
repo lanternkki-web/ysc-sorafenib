@@ -391,3 +391,16 @@ chembl:
 
   # แบ่ง calibration / held-out test ด้วย Bemis-Murcko scaffold
   scaffold_split: 0.80
+
+# ---------------------------------------------------------------------------
+# การเตรียมลิแกนด์เป็น PDBQT (ตอนที่ 5)
+# ---------------------------------------------------------------------------
+ligand_prep:
+  # seed ของการสร้างโครงสร้าง 3 มิติ — ต้องตรึงไว้เพื่อให้ได้ conformer เดิมทุกครั้ง
+  # ถ้าไม่ตรึง โครงสร้างตั้งต้นต่างกัน -> vina ได้คะแนนต่างกัน -> ทำซ้ำไม่ได้
+  embed_seed: 42
+  max_embed_attempts: 10      # ETKDG อาจล้มเหลวกับโมเลกุลที่มีวงซับซ้อน
+  optimize_maxiters: 500      # จำนวนรอบสูงสุดของ MMFF
+  output_dir: "data/interim/pdbqt"
+  keep_poses: true            # เก็บไฟล์ท่าการจับไว้ดูภายหลัง (ตั้ง false ตอนรัน seed-variance)
+  pose_dir: "data/interim/docking_out"

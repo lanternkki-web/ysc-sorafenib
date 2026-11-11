@@ -1,0 +1,416 @@
+# -*- coding: utf-8 -*-
+"""
+worker.py — ตัวรันงาน docking: จองงาน -> เช็ค cache -> รัน vina -> บันทึกผล
+
+ออกแบบให้รันทิ้งไว้ข้ามคืนได้
+---------------------------------------------------------------------------
+งาน docking ทั้งโครงงานใช้เวลาราว 9 ชั่วโมง ระหว่างนั้นเครื่องอาจดับ
+อาจต้องปิดไปโรงเรียน หรือโดน Ctrl-C โดยบังเอิญ worker จึงต้อง
+
+  - จองงานทีละชิ้นแบบ atomic (ไม่มีทางทำงานซ้ำกับ worker ตัวอื่น)
+  - ส่ง heartbeat ระหว่างรัน vina เพื่อบอกว่ายังมีชีวิตอยู่
+  - ถ้าตายกลางคัน งานที่ค้างจะถูกคืนเข้าคิวอัตโนมัติเมื่อ heartbeat ขาด
+  - เช็ค cache ก่อนเสมอ ถ้าเคยคำนวณเงื่อนไขเดียวกันแล้วไม่ต้องรันซ้ำ
+
+การแบ่งงานสองเครื่อง
+---------------------------------------------------------------------------
+    เครื่อง A:  python -m src.worker run --shard 0 --of 2
+    เครื่อง B:  python -m src.worker run --shard 1 --of 2
+
+แต่ละเครื่องมีไฟล์ฐานข้อมูลของตัวเอง ไม่ต้องคุยกันผ่านเครือข่าย
+แล้วค่อยรวมผลทีหลังด้วย cache_key ซึ่งเป็นรหัสที่ไม่ชนกันข้ามเครื่อง
+"""
+
+from __future__ import annotations
+
+import argparse
+import signal
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from .db import Database, load_config
+from .dock import DockingResult, LigandPrepError, VinaError, dock_structure
+
+
+@dataclass
+class WorkerStats:
+    """สรุปผลการทำงานของ worker หนึ่งรอบ"""
+    n_done: int = 0
+    n_from_cache: int = 0
+    n_failed: int = 0
+    wall_seconds: float = 0.0
+    cpu_seconds: float = 0.0
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def n_total(self) -> int:
+        return self.n_done + self.n_from_cache + self.n_failed
+
+    def summary(self) -> str:
+        lines = [
+            "งานที่ทำเสร็จ      : {:,}".format(self.n_done),
+            "ได้จาก cache       : {:,}".format(self.n_from_cache),
+            "ล้มเหลว            : {:,}".format(self.n_failed),
+            "เวลาที่ใช้จริง      : {:.1f} วินาที".format(self.wall_seconds),
+            "CPU time รวม       : {:.1f} วินาที ({:.2f} ชม.)".format(
+                self.cpu_seconds, self.cpu_seconds / 3600),
+        ]
+        if self.n_done:
+            lines.append("เฉลี่ยต่องาน        : {:.1f} วินาที CPU".format(
+                self.cpu_seconds / self.n_done))
+        if self.n_from_cache:
+            saved = (self.cpu_seconds / self.n_done) * self.n_from_cache if self.n_done else 0
+            lines.append("ประหยัดจาก cache   : ~{:.0f} วินาที CPU".format(saved))
+        return "\n".join(lines)
+
+
+# ===========================================================================
+# การสร้างคิวงาน
+# ===========================================================================
+
+def enqueue_all(
+    db: Database,
+    config: Mapping[str, Any],
+    receptor_names: Sequence[str] | None = None,
+    structure_set: int | None = 1,
+    al_round: int = 0,
+    selected_by: str = "full_library",
+) -> dict[str, int]:
+    """
+    สร้างงาน docking สำหรับทุก structure x ทุก receptor ที่เลือก
+
+    ค่าเริ่มต้นคือเฉพาะ receptor ชุดที่ 1 (ชุดที่ใช้คัดเลือก)
+    ชุดที่ 2 ใช้ทดสอบความสม่ำเสมอเฉพาะ top-K จึง enqueue ทีหลังแยกต่างหาก
+
+    งานที่มี cache_key ซ้ำจะไม่ถูกสร้างใหม่ เรียกซ้ำได้โดยไม่เกิดงานซ้ำ
+    """
+    dcfg = config["docking"]
+    receptors = config["receptors"]
+
+    names = list(receptor_names) if receptor_names else [
+        n for n, r in receptors.items()
+        if structure_set is None or int(r.get("set", 1)) == structure_set
+    ]
+
+    # ลงทะเบียน receptor ลงฐานข้อมูลก่อน (ถ้ายังไม่มี)
+    receptor_ids: dict[str, int] = {}
+    for name in names:
+        r = receptors[name]
+        if r.get("center") is None or r.get("size") is None:
+            print("  ข้าม {} — ยังไม่ได้คำนวณ docking box".format(name))
+            continue
+        pdbqt = Path(r["pdbqt"])
+        file_hash = _receptor_hash(pdbqt)
+        receptor_ids[name] = db.add_receptor(
+            name=name,
+            target=r["target"],
+            file_hash=file_hash,
+            box_center=r["center"],
+            box_size=r["size"],
+            structure_set=int(r.get("set", 1)),
+            pdb_id=r.get("pdb_id"),
+            chain=r.get("chain"),
+            file_path=str(pdbqt),
+            conformational_state=r.get("conformational_state"),
+            notes=r.get("note"),
+        )
+
+    structures = db.conn.execute(
+        "SELECT id FROM structures ORDER BY id").fetchall()
+    if not structures:
+        raise ValueError("ไม่มี structure ในฐานข้อมูล — รัน src.generate ก่อน")
+
+    created = 0
+    skipped = 0
+    with db.transaction():
+        for srow in structures:
+            for name, rid in receptor_ids.items():
+                _, was_created = db.enqueue_job(
+                    structure_id=int(srow["id"]),
+                    receptor_id=rid,
+                    exhaustiveness=int(dcfg["exhaustiveness"]),
+                    seed=int(dcfg["seed"]),
+                    vina_version=_vina_version(config),
+                    al_round=al_round,
+                    selected_by=selected_by,
+                )
+                created += was_created
+                skipped += (not was_created)
+
+    return {
+        "receptors": len(receptor_ids),
+        "structures": len(structures),
+        "jobs_created": created,
+        "jobs_already_present": skipped,
+    }
+
+
+def _receptor_hash(pdbqt: Path) -> str:
+    """
+    hash ของไฟล์ receptor — ถ้าเตรียม receptor ใหม่ cache จะ miss เองอัตโนมัติ
+
+    ถ้ายังไม่มีไฟล์ (เช่นตอนวางแผนก่อนเตรียมจริง) ใช้ชื่อไฟล์แทนไปก่อน
+    แล้วจะ miss เมื่อไฟล์จริงปรากฏ ซึ่งเป็นพฤติกรรมที่ปลอดภัย
+    """
+    from .db import file_sha256
+    if pdbqt.exists():
+        return file_sha256(pdbqt)
+    from .db import hash_text
+    return "MISSING:" + hash_text(str(pdbqt))
+
+
+def _vina_version(config: Mapping[str, Any]) -> str:
+    """เวอร์ชันของ vina — เป็นส่วนหนึ่งของ cache key เพราะคะแนนขึ้นกับเวอร์ชัน"""
+    return str(config["docking"].get("vina_version", "1.2.7"))
+
+
+# ===========================================================================
+# ตัว worker
+# ===========================================================================
+
+class Worker:
+    """
+    วนลูปทำงาน docking จนกว่าจะหมดคิวหรือถูกสั่งหยุด
+
+    heartbeat ถูกส่งจาก callback ของ run_with_metrics ซึ่งถูกเรียกเป็นระยะ
+    ระหว่างที่ vina ทำงานอยู่ ลูปเดียวจึงทำสองหน้าที่: วัด CPU และบอกว่ายังไม่ตาย
+    ไม่ต้องสร้างเธรดเพิ่มให้ซับซ้อน
+    """
+
+    def __init__(
+        self,
+        db: Database,
+        config: Mapping[str, Any],
+        run_id: int,
+        shard: int | None = None,
+        of: int | None = None,
+        dock_fn=dock_structure,
+    ) -> None:
+        self.db = db
+        self.config = config
+        self.run_id = run_id
+        self.shard = shard
+        self.of = of
+        self.dock_fn = dock_fn
+        self.stop_requested = False
+        self._current_job_id: int | None = None
+
+    def request_stop(self, *_args) -> None:
+        """สั่งหยุดอย่างสุภาพ — ทำงานชิ้นปัจจุบันให้จบก่อนแล้วค่อยออก"""
+        if not self.stop_requested:
+            print("\nได้รับสัญญาณหยุด — จะทำงานชิ้นปัจจุบันให้จบก่อนแล้วค่อยออก")
+            print("(กด Ctrl-C อีกครั้งเพื่อหยุดทันที งานที่ค้างจะถูกคืนคิวอัตโนมัติ)")
+        self.stop_requested = True
+
+    # -- ลูปหลัก -----------------------------------------------------------
+
+    def run(self, max_jobs: int | None = None, verbose: bool = True) -> WorkerStats:
+        stats = WorkerStats()
+        t0 = time.perf_counter()
+
+        # คืนงานของ worker ที่ตายไปแล้วเข้าคิวก่อนเริ่ม
+        requeued = self.db.requeue_stale_jobs()
+        if requeued and verbose:
+            print("คืนงานที่ค้างจาก worker ที่หยุดไปแล้ว {} ชิ้น\n".format(requeued))
+
+        while not self.stop_requested:
+            if max_jobs is not None and stats.n_total >= max_jobs:
+                break
+
+            job = self.db.claim_job(shard=self.shard, of=self.of)
+            if job is None:
+                if self.db.requeue_stale_jobs():
+                    continue          # มีงานค้างถูกคืนมา ลองใหม่
+                break                 # หมดคิวจริง
+
+            self._current_job_id = job["id"]
+            try:
+                self._handle_job(job, stats, verbose=verbose)
+            except KeyboardInterrupt:
+                self.db.fail_job(job["id"], "ถูกผู้ใช้สั่งหยุดกลางคัน")
+                raise
+            finally:
+                self._current_job_id = None
+
+        stats.wall_seconds = time.perf_counter() - t0
+        return stats
+
+    def _handle_job(self, job: Mapping[str, Any], stats: WorkerStats,
+                    verbose: bool = True) -> None:
+        job_id = int(job["id"])
+
+        # ---- 1. เช็ค cache ก่อนเสมอ ----
+        cached = self.db.lookup_cached_score(job["cache_key"], run_id=self.run_id)
+        if cached is not None:
+            self.db.complete_job(
+                job_id=job_id, run_id=self.run_id,
+                affinity=float(cached["affinity"]),
+                wall_seconds=0.0, cpu_seconds=0.0,
+                vina_version=cached["vina_version"],
+                out_pdbqt_path=cached.get("out_pdbqt_path"),
+            )
+            stats.n_from_cache += 1
+            if verbose:
+                print("  งาน {:>6}  cache hit  {:.2f} kcal/mol".format(
+                    job_id, float(cached["affinity"])))
+            return
+
+        # ---- 2. เตรียมข้อมูลที่ต้องใช้ ----
+        srow = self.db.conn.execute(
+            "SELECT smiles, molecule_id, protonation_state FROM structures WHERE id = ?",
+            (job["structure_id"],)).fetchone()
+        rrow = self.db.get_receptor(int(job["receptor_id"]))
+
+        receptor = {
+            "pdbqt": rrow["file_path"],
+            "center": [rrow["box_center_x"], rrow["box_center_y"], rrow["box_center_z"]],
+            "size": [rrow["box_size_x"], rrow["box_size_y"], rrow["box_size_z"]],
+            "description": rrow["name"],
+        }
+
+        lcfg = self.config["ligand_prep"]
+        ligand_path = Path(lcfg["output_dir"]) / "structure_{:07d}.pdbqt".format(
+            int(job["structure_id"]))
+        out_path = Path(lcfg["pose_dir"]) / "job_{:07d}.pdbqt".format(job_id)
+
+        # ---- 3. รัน vina พร้อมส่ง heartbeat ----
+        try:
+            result: DockingResult = self.dock_fn(
+                smiles=srow["smiles"],
+                receptor=receptor,
+                config=self.config,
+                ligand_pdbqt=ligand_path,
+                out_pdbqt=out_path,
+                seed=int(job["seed"]),
+                on_sample=lambda w, c: self.db.heartbeat(job_id),
+            )
+        except (LigandPrepError, VinaError, ValueError) as exc:
+            self.db.fail_job(job_id, str(exc)[:500])
+            stats.n_failed += 1
+            stats.errors.append("งาน {}: {}".format(job_id, str(exc)[:200]))
+            if verbose:
+                print("  งาน {:>6}  ล้มเหลว: {}".format(job_id, str(exc)[:70]))
+            return
+
+        # ---- 4. บันทึกผล ----
+        self.db.complete_job(
+            job_id=job_id, run_id=self.run_id,
+            affinity=result.best_affinity,
+            wall_seconds=result.wall_seconds,
+            cpu_seconds=result.cpu_seconds,
+            vina_version=_vina_version(self.config),
+            all_modes=result.affinities,
+            out_pdbqt_path=str(out_path) if lcfg.get("keep_poses", True) else None,
+        )
+        stats.n_done += 1
+        stats.cpu_seconds += result.cpu_seconds
+
+        if not lcfg.get("keep_poses", True):
+            out_path.unlink(missing_ok=True)
+
+        if verbose:
+            print("  งาน {:>6}  {:.2f} kcal/mol  ({:.1f} วินาที CPU)".format(
+                job_id, result.best_affinity, result.cpu_seconds))
+
+
+# ===========================================================================
+# CLI
+# ===========================================================================
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="ตอนที่ 5: รัน docking")
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    p_enq = sub.add_parser("enqueue", help="สร้างคิวงาน docking")
+    p_enq.add_argument("--config", default="config/config.yaml")
+    p_enq.add_argument("--set", type=int, default=1,
+                       help="ชุดโครงสร้าง (1 = ชุดหลักที่ใช้คัดเลือก)")
+    p_enq.add_argument("--receptors", nargs="*")
+
+    p_run = sub.add_parser("run", help="เริ่มทำงานในคิว")
+    p_run.add_argument("--config", default="config/config.yaml")
+    p_run.add_argument("--shard", type=int)
+    p_run.add_argument("--of", type=int)
+    p_run.add_argument("--max-jobs", type=int)
+    p_run.add_argument("--quiet", action="store_true")
+
+    p_st = sub.add_parser("status", help="ดูสถานะคิว")
+    p_st.add_argument("--config", default="config/config.yaml")
+
+    args = ap.parse_args(argv)
+    config = load_config(args.config)
+    db = Database(config["paths"]["database"], config=config)
+    db.init_schema()
+
+    if args.command == "enqueue":
+        print("กำลังสร้างคิวงาน docking ...")
+        info = enqueue_all(db, config, receptor_names=args.receptors,
+                           structure_set=args.set)
+        print()
+        for k, v in info.items():
+            print("  {:<24} {:>8,}".format(k, v))
+        print()
+        print("เริ่มทำงานด้วย: python -m src.worker run")
+        print("แบ่งสองเครื่อง: python -m src.worker run --shard 0 --of 2")
+        return 0
+
+    if args.command == "status":
+        counts = db.job_status_counts()
+        total = sum(counts.values())
+        print("สถานะคิวงาน (ทั้งหมด {:,} งาน)".format(total))
+        for name in ["pending", "claimed", "done", "failed"]:
+            n = counts.get(name, 0)
+            pct = (100 * n / total) if total else 0
+            print("  {:<10} {:>8,}  {:5.1f}%".format(name, n, pct))
+        cost = db.compute_cost_summary()
+        print()
+        print("  CPU-hours ที่ใช้ไปแล้ว : {:.2f}".format(cost["cpu_hours_total"]))
+        if cost["n_scores"]:
+            print("  เฉลี่ยต่องาน            : {:.1f} วินาที CPU".format(
+                cost["mean_cpu_seconds"]))
+            remaining = counts.get("pending", 0)
+            if remaining:
+                est = remaining * cost["mean_cpu_seconds"] / 3600
+                print("  เหลืออีกประมาณ          : {:.1f} CPU-hours".format(est))
+        return 0
+
+    # ---- run ----
+    if (args.shard is None) != (args.of is None):
+        ap.error("ต้องระบุ --shard และ --of คู่กัน")
+
+    run_id = db.start_run(command="worker run shard={} of={}".format(args.shard, args.of))
+    worker = Worker(db, config, run_id, shard=args.shard, of=args.of)
+
+    signal.signal(signal.SIGINT, worker.request_stop)
+    try:
+        signal.signal(signal.SIGTERM, worker.request_stop)
+    except (AttributeError, ValueError):               # pragma: no cover
+        pass
+
+    pending = db.pending_count(shard=args.shard, of=args.of)
+    print("=" * 62)
+    print("เริ่มทำงาน docking  (worker {})".format(db.worker_id))
+    if args.of:
+        print("แบ่งงาน: shard {} จาก {}".format(args.shard, args.of))
+    print("งานที่รออยู่: {:,}".format(pending))
+    print("=" * 62)
+
+    stats = worker.run(max_jobs=args.max_jobs, verbose=not args.quiet)
+    db.finish_run(run_id)
+
+    print()
+    print("=" * 62)
+    print(stats.summary())
+    if stats.errors:
+        print()
+        print("ตัวอย่างข้อผิดพลาด:")
+        for e in stats.errors[:5]:
+            print("  {}".format(e))
+    return 0
+
+
+if __name__ == "__main__":                                 # pragma: no cover
+    sys.exit(main())

@@ -1,3 +1,3 @@
-step4-complete (2026-11-11)
-155 tests
-add: etl_chembl.py (6-layer ETL, wild-type via variant_sequence, resumable cache)
+step5-complete (2026-11-11)
+202 tests
+add: dock.py / worker.py / benchmark.py (ligand prep, vina runner, throughput)
