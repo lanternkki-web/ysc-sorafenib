@@ -167,3 +167,34 @@ filters:
                           # >= 0.6       = คล้ายมาก
   morgan_radius: 2
   morgan_bits: 2048
+
+# ---------------------------------------------------------------------------
+# การสร้างไลบรารี (ตอนที่ 1)
+# ค่าทั้งหมดตรงกับที่ legacy/generate_library.py ใช้สร้างไลบรารี 3,864 โมเลกุล
+# ---------------------------------------------------------------------------
+generation:
+  # ฐานข้อมูลชิ้นส่วนของ CReM (ChEMBL33, SA<=2, <=15 อะตอมหนัก, ไม่มี alert)
+  # ไฟล์นี้ใหญ่หลายร้อย MB อยู่บนเครื่องผู้ใช้เท่านั้น ไม่ได้อยู่ใน repo
+  crem_db: "crem_db/chembl33_sa2_f5.db"
+
+  # พารามิเตอร์ CReM — ห้ามแก้ถ้าต้องการให้ผลตรงกับไลบรารีเดิม
+  radius: 3            # รัศมีบริบทรอบจุดที่แทนที่ (ค่าเริ่มต้นของ CReM)
+  min_inc: -2          # ชิ้นส่วนใหม่เล็กกว่าเดิมได้ไม่เกิน 2 อะตอมหนัก
+  max_inc: 2           # ชิ้นส่วนใหม่ใหญ่กว่าเดิมได้ไม่เกิน 2 อะตอมหนัก
+  n_iterations: 1      # 1 รอบ: ดัดแปลงจากซอราเฟนิบโดยตรงเท่านั้น
+                       # ถ้ามากกว่า 1 CReM จะเอาผลรอบก่อนมาดัดแปลงต่อ
+                       # ทำให้ chemical space บานปลายและห่างจากต้นแบบเกินไป
+  max_replacements: 5000
+  seed: 42             # CReM 0.3.2 รองรับ seed -> ผลทำซ้ำได้
+  ncores: 4
+
+  # รูปแบบรหัสโมเลกุล ต้องตรงกับของเดิม (SOR00001, SOR00002, ...)
+  ligand_id_prefix: "SOR"
+  ligand_id_digits: 5
+
+  outputs:
+    raw_csv: "data/interim/library_raw.csv"
+    annotated_csv: "data/processed/library_all_annotated.csv"
+    filtered_csv: "data/processed/library_filtered.csv"
+    funnel_csv: "data/processed/funnel_library.csv"
+    log_json: "data/processed/generation_log.json"

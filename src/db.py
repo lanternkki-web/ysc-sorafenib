@@ -29,6 +29,7 @@ SQLite แก้ปัญหานี้ด้วย transaction: การ "จ
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -290,6 +291,37 @@ class Database:
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+    # -- transaction สำหรับเขียนข้อมูลจำนวนมาก --------------------------------
+
+    @contextlib.contextmanager
+    def transaction(self):
+        """
+        รวมการเขียนหลายครั้งให้เป็น transaction เดียว
+
+        ทำไมต้องมี
+        ------------------------------------------------------------------
+        connection ของเราตั้ง isolation_level=None (autocommit) เพื่อให้คุม
+        BEGIN IMMEDIATE เองได้ตอนจองงาน ผลข้างเคียงคือการ INSERT ทุกครั้งจะ
+        commit ทันที ซึ่งหมายถึงการเขียนลงดิสก์จริงทุกแถว
+
+        ตอนนำเข้าไลบรารี 3,322 โมเลกุล (แต่ละตัวมี structure อีกอย่างน้อย 1 แถว)
+        การ commit ทีละแถวจะช้ากว่าการรวมเป็นก้อนเดียวหลายสิบเท่า
+        ใช้แบบนี้:
+            with db.transaction():
+                for ... : db.add_molecule(...)
+
+        ถ้าเกิด error กลางทาง จะ ROLLBACK ทั้งก้อน ไม่เหลือข้อมูลค้างครึ่ง ๆ กลาง ๆ
+        """
+        con = self.conn
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            yield con
+        except Exception:
+            self._safe_rollback(con)
+            raise
+        else:
+            con.execute("COMMIT")
 
     # -- schema -------------------------------------------------------------
 

@@ -12,7 +12,7 @@ Derivatives against C-RAF and VEGFR2 through Scaffold-Based Molecular Generation
 | 0 | โครงสร้างโปรเจกต์ + `config.yaml` | ✅ เสร็จ |
 | 1 | `src/db.py` — คิวงาน + cache + provenance | ✅ เสร็จ |
 | 2 | `standardize` / `filters` / `funnel` | ✅ เสร็จ |
-| 2 | `generate` (CReM + import CSV เดิม) | ⬜ รอดูโค้ดเดิม |
+| 2 | `generate` (CReM + import CSV เดิม) | ✅ เสร็จ |
 | 3 | `select` — MaxMinPicker | ⬜ |
 | 4 | `etl_chembl` | ⬜ |
 | 5 | `dock` / `worker` | ⬜ |
@@ -46,7 +46,7 @@ cd C:\YSC-sorafenib
 python -m pytest -v
 ```
 
-ผลลัพธ์ที่ถูกต้องคือ `83 passed`
+ผลลัพธ์ที่ถูกต้องคือ `111 passed`
 
 ---
 
