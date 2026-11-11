@@ -1,3 +1,3 @@
-step3-complete (2026-11-11)
-128 tests
-add: select.py (MaxMinPicker), receptors config, C-RAF docking box
+step4-complete (2026-11-11)
+155 tests
+add: etl_chembl.py (6-layer ETL, wild-type via variant_sequence, resumable cache)

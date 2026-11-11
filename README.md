@@ -14,7 +14,7 @@ Derivatives against C-RAF and VEGFR2 through Scaffold-Based Molecular Generation
 | 2 | `standardize` / `filters` / `funnel` | ✅ เสร็จ |
 | 2 | `generate` (CReM + import CSV เดิม) | ✅ เสร็จ |
 | 3 | `select` — MaxMinPicker | ✅ เสร็จ |
-| 4 | `etl_chembl` | ⬜ |
+| 4 | `etl_chembl` | ✅ เสร็จ |
 | 5 | `dock` / `worker` | ⬜ |
 | 6 | `surrogate` — ML regression | ⬜ |
 | 7 | `cascade` + active learning | ⬜ |
@@ -46,7 +46,7 @@ cd C:\YSC-sorafenib
 python -m pytest -v
 ```
 
-ผลลัพธ์ที่ถูกต้องคือ `128 passed`
+ผลลัพธ์ที่ถูกต้องคือ `155 passed`
 
 ---
 

@@ -334,3 +334,60 @@ select:
 
   # ใส่ซอราเฟนิบเป็นตัวแรกเสมอ เพราะเป็นสารอ้างอิงที่ต้องมีคะแนนแน่นอน
   include_reference_first: true
+
+# ---------------------------------------------------------------------------
+# การดึงข้อมูล IC50 จาก ChEMBL (ตอนที่ 4)
+# ---------------------------------------------------------------------------
+chembl:
+  base_url: "https://www.ebi.ac.uk/chembl/api/data"
+
+  # ระบุเป้าหมายด้วย UniProt accession ไม่ใช่ target_chembl_id
+  # เพราะ accession เป็นรหัสสากลที่ไม่เปลี่ยน ส่วน ChEMBL id อาจเปลี่ยนตามเวอร์ชัน
+  targets:
+    RAF1:  {accession: "P04049", label: "C-RAF"}
+    KDR:   {accession: "P35968", label: "VEGFR2"}
+    BRAF:  {accession: "P15056", label: "B-RAF"}
+
+  standard_types: ["IC50"]
+  assay_type: "B"          # B = biochemical assay (วัดกับโปรตีนบริสุทธิ์)
+
+  # ---- การดึงข้อมูลให้ทนต่อ API ที่ไม่เสถียร ----
+  # ตรวจพบจริงเมื่อ 2026-11-11 ว่า ChEMBL ตอบ HTTP 500 สลับกับ 200
+  # อัตราสำเร็จราว 1 ใน 3 ครั้งในทุก endpoint
+  # => ต้องลองซ้ำหลายครั้ง และต้องเก็บ cache "ทีละหน้า" ไม่ใช่รอจบแล้วเก็บทีเดียว
+  #    ไม่งั้นดึงไป 50 หน้าแล้วหน้าที่ 51 ล่ม จะเสียงานทั้งหมด
+  page_size: 100
+  max_retries: 10
+  retry_base_seconds: 2.0
+  retry_max_seconds: 60.0
+  cache_dir: "data/raw/chembl_cache"
+
+  # ---- เกณฑ์คุณภาพข้อมูล ----
+  # ChEMBL ให้คะแนนความมั่นใจว่า assay วัดกับเป้าหมายที่ระบุจริงแค่ไหน
+  # 9 = single protein ที่ระบุชัดเจน ซึ่งเป็นระดับที่เราต้องการ
+  min_confidence_score: 9
+
+  # 🔴 การคัดเฉพาะ wild-type
+  # วิธีเดิมใน legacy/chembl_fetch.py ค้น "คำ" ในข้อความ assay_description
+  # เช่น "mutant", "v600" ซึ่งติดธงผิดจำนวนมาก เพราะคำอธิบาย assay ของ
+  # wild-type มักกล่าวถึง V600E เพื่อเปรียบเทียบ ทำให้ถูกตัดทิ้งทั้งที่ไม่ควร
+  # (CLAUDE.md บันทึกว่าตัดข้อมูลทิ้ง 70-80%)
+  #
+  # วิธีใหม่ใช้ฟิลด์ variant_sequence ของ ChEMBL ซึ่งเป็นข้อมูลที่ผู้ดูแลฐานข้อมูล
+  # ระบุไว้อย่างมีโครงสร้างว่า assay นี้ใช้โปรตีนกลายพันธุ์หรือไม่
+  # ไม่ใช่การเดาจากข้อความ
+  wild_type_only: true
+  keep_text_flag_for_comparison: true   # เก็บผลวิธีเดิมไว้เทียบในรายงาน
+
+  # ค่าจากคนละ assay ที่ต่างกันเกินนี้ (log units) ถือว่าขัดกันเอง
+  # อ้างอิง Kalliokoski 2013 และ Landrum & Riniker 2024
+  max_assay_spread_log: 1.0
+
+  # ---- ชุดอ้างอิงสำหรับแปลงคะแนนเป็น percentile ----
+  reference_set:
+    target_size: 650        # สเปกกำหนด 500-800
+    n_strata: 5             # แบ่งชั้นตามช่วง pIC50 แล้วสุ่มให้ครบทุกชั้น
+    random_seed: 42
+
+  # แบ่ง calibration / held-out test ด้วย Bemis-Murcko scaffold
+  scaffold_split: 0.80
