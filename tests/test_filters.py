@@ -175,7 +175,8 @@ def _props(mw=300.0, clogp=3.0, hbd=2, hba=4) -> MolecularProperties:
     """สร้างชุดคุณสมบัติปลอมสำหรับทดสอบตรรกะการนับโดยเฉพาะ"""
     return MolecularProperties(
         mw=mw, clogp=clogp, hbd=hbd, hba=hba, tpsa=50.0, n_rotatable=3,
-        n_rings=2, n_heavy_atoms=20, formula="C1", qed=0.5, sa_score=2.0,
+        n_rings=2, n_heavy_atoms=20, formula="C1", murcko_scaffold="c1ccccc1",
+        qed=0.5, sa_score=2.0,
         tanimoto_to_reference=0.3, tanimoto_band="low",
     )
 
@@ -271,3 +272,22 @@ def test_ionisable_substituents_can_give_several_protonation_states(base_config)
     many = enumerate_protonation_states("Oc1ccccc1NC(=O)Nc1ccccc1O", base_config)
     assert len(many) >= 2
     assert {s.net_charge for s in many} >= {0, -1}
+
+
+def test_murcko_scaffold_matches_legacy(base_config, sorafenib):
+    """
+    Murcko scaffold ต้องตรงกับที่ legacy/generate_library.py คำนวณ
+
+    ค่านี้ใช้แบ่งชุด calibration/test แบบ 80/20 ในข้อ 4 ถ้าคำนวณไม่ตรงกัน
+    การแบ่งชุดจะไม่ตรงกับที่รายงานไว้ (ไลบรารีเดิมมี 1,036 scaffold)
+    """
+    from rdkit.Chem.Scaffolds import MurckoScaffold
+
+    mol = Chem.MolFromSmiles(sorafenib)
+    expected = MurckoScaffold.MurckoScaffoldSmiles(mol=mol)
+    props = compute_properties(mol, base_config)
+
+    assert props.murcko_scaffold == expected
+    assert props.murcko_scaffold == "O=C(Nc1ccccc1)Nc1ccc(Oc2ccncc2)cc1"
+    # scaffold ต้องเล็กกว่าโมเลกุลเต็ม เพราะตัดหมู่แทนที่ออกแล้ว
+    assert Chem.MolFromSmiles(props.murcko_scaffold).GetNumHeavyAtoms() < mol.GetNumHeavyAtoms()

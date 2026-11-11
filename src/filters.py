@@ -36,6 +36,7 @@ from rdkit import Chem, DataStructs, RDLogger
 from rdkit.Chem import Crippen, Descriptors, Lipinski, QED, rdFingerprintGenerator
 from rdkit.Chem import FilterCatalog
 from rdkit.Chem import rdMolDescriptors
+from rdkit.Chem.Scaffolds import MurckoScaffold
 
 RDLogger.DisableLog("rdApp.*")
 
@@ -52,6 +53,10 @@ class MolecularProperties:
     n_rings: int
     n_heavy_atoms: int
     formula: str
+    # โครงสร้างแกนแบบ Bemis-Murcko = เอาหมู่แทนที่ออกเหลือแต่วงและสะพานเชื่อม
+    # ใช้แบ่งชุด calibration/test 80/20 ในข้อ 4 โดยไม่ให้ scaffold เดียวกัน
+    # อยู่ทั้งสองชุด (ไม่งั้นโมเดลจะเหมือนเคยเห็นข้อสอบมาก่อน = ประเมินเกินจริง)
+    murcko_scaffold: str
     # กลุ่มที่คำนวณเก็บไว้ ไม่ใช้ตัดออก
     qed: float
     sa_score: float
@@ -152,6 +157,7 @@ def compute_properties(
         n_rings=rdMolDescriptors.CalcNumRings(mol),
         n_heavy_atoms=mol.GetNumHeavyAtoms(),
         formula=rdMolDescriptors.CalcMolFormula(mol),
+        murcko_scaffold=MurckoScaffold.MurckoScaffoldSmiles(mol=mol),
         qed=QED.qed(mol),
         sa_score=_sascorer().calculateScore(mol),
         tanimoto_to_reference=tanimoto,

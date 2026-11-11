@@ -190,3 +190,76 @@ def test_standardize_and_protonate_together(base_config):
     # ทุก state ต้องมี InChIKey และป้ายที่ไม่ซ้ำกัน
     assert len({s.label for s in states}) == len(states)
     assert all(s.inchikey for s in states)
+
+
+# ===========================================================================
+# ความเข้ากันได้กับโค้ดเดิมที่สร้างไลบรารีจริง
+# ===========================================================================
+
+def _legacy_standardize(smiles: str) -> str:
+    """
+    ทำซ้ำขั้นตอนการปรับมาตรฐานของ legacy/generate_library.py แบบบรรทัดต่อบรรทัด
+
+    นี่คือโค้ดที่สร้างไลบรารี 3,864 โมเลกุล (ผ่านกรองเหลือ 3,322) ที่ตรวจแล้ว
+    และกำลังจะส่งให้ผู้เชี่ยวชาญ ถ้าโมดูลใหม่ให้ผลต่างจากนี้แม้แต่โมเลกุลเดียว
+    แปลว่าไลบรารีที่ import เข้ามาจะมีความหมายเปลี่ยนไปโดยไม่มีใครรู้
+    """
+    from rdkit.Chem.MolStandardize import rdMolStandardize
+
+    mol = Chem.MolFromSmiles(smiles)
+    mol = rdMolStandardize.Cleanup(mol)
+    mol = rdMolStandardize.FragmentParent(mol)
+    mol = rdMolStandardize.Uncharger().uncharge(mol)
+    mol = rdMolStandardize.TautomerEnumerator().Canonicalize(mol)
+    Chem.SanitizeMol(mol)
+    return Chem.MolToSmiles(mol)
+
+
+@pytest.mark.parametrize("smiles", [
+    "CNC(=O)c1cc(Oc2ccc(NC(=O)Nc3ccc(Cl)c(C(F)(F)F)c3)cc2)ccn1",  # ซอราเฟนิบ
+    "COc1ccc(NC(=O)Nc2ccc(Cl)c(C(F)(F)F)c2)cc1",                  # อนุพันธ์ diaryl urea
+    "CCO.Cl",                     # เกลือ
+    "CC(=O)[O-]",                 # กรดที่แตกตัวมาแล้ว
+    "CC[NH3+]",                   # เอมีนที่รับโปรตอนมาแล้ว
+    "[NH3+]CC(=O)[O-]",           # zwitterion
+    "Oc1ccccn1",                  # tautomer
+    "c1ccccc1N.Cl.Cl",            # เกลือหลายชิ้น
+])
+def test_matches_legacy_standardization(base_config, smiles):
+    """
+    🔴 เทสต์ความเข้ากันได้: ผลของโมดูลใหม่ต้องตรงกับโค้ดเดิมทุกกรณี
+
+    โมดูลใหม่เขียนขึ้นใหม่ทั้งหมด แต่ต้องให้ผลเหมือนเดิมเป๊ะ เพื่อให้
+    ไลบรารีที่สร้างไว้แล้วกับที่จะสร้างใหม่เทียบกันได้อย่างมีความหมาย
+    """
+    assert standardize_smiles(smiles, base_config).smiles == _legacy_standardize(smiles)
+
+
+def test_uncharge_gives_same_key_for_same_substance(base_config):
+    """
+    ทำให้เป็นกลางก่อน -> สารเดียวกันที่เขียนประจุมาคนละแบบได้ InChIKey เดียวกัน
+
+    ถ้าไม่มีขั้นนี้ กรดอะซิติกที่เขียนมาเป็น CC(=O)O กับ CC(=O)[O-] จะถูกนับ
+    เป็นคนละโมเลกุล ทำให้กันข้อมูลซ้ำไม่ได้ และ content-addressed cache
+    ก็ miss ทั้งที่ควร hit (ต้อง dock ซ้ำโดยไม่จำเป็น)
+    """
+    neutral = standardize_smiles("CC(=O)O", base_config)
+    anion = standardize_smiles("CC(=O)[O-]", base_config)
+    assert neutral.smiles == anion.smiles
+    assert neutral.inchikey == anion.inchikey
+    assert neutral.net_charge == 0
+
+
+def test_uncharge_then_protonate_is_the_right_order(base_config):
+    """
+    ลำดับที่ถูกคือ ทำให้เป็นกลางก่อน แล้วค่อยให้ pH ตัดสินประจุ
+
+    ไม่ว่าอินพุตจะเขียนประจุมาแบบไหน ผลสุดท้ายที่ pH 7.4 ต้องเหมือนกัน
+    เพราะ pH เป็นตัวตัดสิน ไม่ใช่วิธีเขียนของแหล่งข้อมูล
+    """
+    from_neutral = standardize_and_protonate("CC(=O)O", base_config)[1]
+    from_anion = standardize_and_protonate("CC(=O)[O-]", base_config)[1]
+
+    assert [s.smiles for s in from_neutral] == [s.smiles for s in from_anion]
+    # ที่ pH 7.4 กรดอะซิติก (pKa ~4.8) ต้องอยู่ในรูปเสียโปรตอน
+    assert any(s.net_charge == -1 for s in from_neutral)

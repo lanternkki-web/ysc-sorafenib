@@ -108,11 +108,35 @@ def standardize_smiles(smiles: str, config: Mapping[str, Any]) -> StandardizedMo
 
     if cfg.get("keep_largest_fragment", True):
         n_frags_before = len(Chem.GetMolFrags(mol))
+        # ใช้ FragmentParent ตัวเดียวกับ legacy/generate_library.py
+        # (ทำงานครบกว่า LargestFragmentChooser เพราะ cleanup ซ้ำให้ด้วยหลังตัดชิ้นส่วน)
+        mol = rdMolStandardize.FragmentParent(mol)
+        if mol is None:
+            raise StandardizationError("เลือกชิ้นส่วนหลักไม่สำเร็จ")
         if n_frags_before > 1:
-            mol = rdMolStandardize.LargestFragmentChooser().choose(mol)
-            if mol is None:
-                raise StandardizationError("เลือกชิ้นส่วนใหญ่ที่สุดไม่สำเร็จ")
             changes.append("ตัดเกลือ/ไอออนคู่ออก {} ชิ้น".format(n_frags_before - 1))
+
+    if cfg.get("uncharge", True):
+        # ทำให้เป็นกลางก่อน แล้วค่อยให้ Dimorphite-DL ตัดสินประจุตาม pH 7.4
+        #
+        # ทำไมลำดับนี้ถึงสำคัญ
+        # ------------------------------------------------------------------
+        # ถ้าไม่ทำให้เป็นกลางก่อน ประจุที่ติดมากับอินพุตจะกลายเป็นส่วนหนึ่งของ
+        # "รูปมาตรฐาน" ไปด้วย กรดอะซิติกที่เขียนมาเป็น CC(=O)O กับที่เขียนมาเป็น
+        # CC(=O)[O-] จะได้ InChIKey คนละตัว ทั้งที่เป็นสารเดียวกัน
+        # => กันข้อมูลซ้ำไม่ได้ และ content-addressed cache ก็ miss ทั้งที่ควร hit
+        #
+        # การทำให้เป็นกลางก่อนจึงให้จุดตั้งต้นที่คงที่เสมอ ไม่ว่าแหล่งข้อมูลจะ
+        # เขียนประจุมาแบบไหน แล้วค่อยให้ pH 7.4 เป็นตัวตัดสินประจุจริงในขั้นถัดไป
+        #
+        # ตรงกับ legacy/generate_library.py ซึ่งเป็นโค้ดที่สร้างไลบรารี 3,864 ตัว
+        before_charge = Chem.GetFormalCharge(mol)
+        mol = rdMolStandardize.Uncharger().uncharge(mol)
+        if mol is None:
+            raise StandardizationError("ทำให้เป็นกลางไม่สำเร็จ")
+        if Chem.GetFormalCharge(mol) != before_charge:
+            changes.append("ทำให้เป็นกลาง (ประจุ {:+d} -> {:+d})".format(
+                before_charge, Chem.GetFormalCharge(mol)))
 
     if cfg.get("canonical_tautomer", True):
         before = Chem.MolToSmiles(mol)
