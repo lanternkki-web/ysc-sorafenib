@@ -198,3 +198,139 @@ generation:
     filtered_csv: "data/processed/library_filtered.csv"
     funnel_csv: "data/processed/funnel_library.csv"
     log_json: "data/processed/generation_log.json"
+
+# ---------------------------------------------------------------------------
+# พารามิเตอร์ docking (ย้ายมาจาก legacy/config.yaml)
+# ---------------------------------------------------------------------------
+docking:
+  vina_exe: "C:/tools/vina/vina.exe"
+  exhaustiveness: 8
+  num_modes: 9
+  energy_range: 3
+  seed: 42
+  # 🔴 ต้องเป็น 1 เสมอ เพราะเราขนานที่ระดับ "งาน" ไม่ใช่ระดับ "เธรดภายใน vina"
+  # ถ้ามากกว่า 1 ผลจะไม่ทำซ้ำได้ เพราะเธรดแย่งกันเขียนทำให้ลำดับการสุ่มเปลี่ยน
+  # และจะทดสอบ cross-machine ให้ต่างกัน 0.0000 ไม่ได้
+  cpu_per_job: 1
+  timeout_s: 900
+
+# ---------------------------------------------------------------------------
+# โครงสร้างโปรตีนเป้าหมาย
+#
+# center/size คำนวณจากลิแกนด์ที่ตกผลึกร่วม ด้วย legacy/make_box.py (padding 8 Å)
+# 🔴 ห้ามเปลี่ยน box หลังเริ่มรันชุดหลักแล้ว — คะแนนจะเทียบกันไม่ได้
+#
+# set 1 = ชุดหลัก ใช้คัดเลือกโมเลกุล
+# set 2 = ชุดที่สอง ใช้ทดสอบความสม่ำเสมอของการจัดอันดับเท่านั้น
+# ---------------------------------------------------------------------------
+receptors:
+  craf_model:
+    target: CRAF
+    set: 1
+    description: "C-RAF kinase domain, DFG-out homology model (template 4ksp.2.A)"
+    pdbqt: "receptors/craf_model.pdbqt"
+    pdb: "receptors/craf_model.pdb"
+    # คำนวณจากลิแกนด์ 1SU (TAK-632) 39 อะตอม ที่ SWISS-MODEL ถ่ายโอนมาจาก template
+    # TAK-632 เป็นสารยับยั้ง type II จับในสภาวะ DFG-out เหมือนซอราเฟนิบ
+    # จึงเป็นลิแกนด์อ้างอิงที่ตรงกับตำแหน่งที่เราสนใจ
+    center: [43.105, -37.400, 5.920]
+    size:   [30, 28, 29]
+    conformational_state: "DFG-out"
+    redocking_validated: false
+    note: "homology model ไม่มีลิแกนด์ตกผลึกจริง จึงใช้ redocking RMSD เป็นเกณฑ์ไม่ได้
+           ต้องตรวจด้วย interaction pattern แทน (hinge H-bond + back pocket)"
+
+  vegfr2_4asd:
+    target: VEGFR2
+    set: 1
+    description: "VEGFR2 ที่มีซอราเฟนิบตกผลึกร่วม"
+    pdbqt: "receptors/vegfr2_4asd.pdbqt"
+    pdb_id: "4ASD"
+    chain: "A"
+    center: [-23.259, 0.096, -10.064]
+    size:   [30, 25, 28]
+    ref_ligand: "refs/4asd_ligand.sdf"
+    redocking_validated: true
+    redock_rmsd: 0.59
+    note: "มีรอยขาดในสาย TYR A 938-996 (kinase insert domain) อยู่ไกลช่องจับ
+           ไม่กระทบผล แต่ต้องเขียนลงข้อจำกัด"
+
+  braf_1uwh:
+    target: BRAF
+    set: 1
+    description: "B-RAF ที่มีซอราเฟนิบตกผลึกร่วม (เป้าหมายอ้างอิง + ตรวจ protocol)"
+    pdbqt: "receptors/braf_1uwh.pdbqt"
+    pdb_id: "1UWH"
+    chain: "A"
+    center: [74.739, 43.767, 66.120]
+    size:   [26, 30, 28]
+    ref_ligand: "refs/1uwh_sorafenib.sdf"
+    redocking_validated: true
+    redock_rmsd: 0.53
+    note: "🔴 มี 2 chain ทั้งคู่มีซอราเฟนิบ ต้องแยก chain A เสมอ
+           ถ้าคำนวณ box รวมสองสายจะได้ 64 อะตอมและ center ตกไปอยู่กลางที่ว่าง"
+
+  craf_9o0v:
+    target: CRAF
+    set: 2
+    description: "C-RAF จาก 9O0V (ชุดที่สอง ใช้ทดสอบความสม่ำเสมอเท่านั้น)"
+    pdbqt: "receptors/craf_9o0v.pdbqt"
+    pdb_id: "9O0V"
+    center: null        # ⬜ ยังไม่ได้คำนวณ
+    size:   null        # ⬜ ยังไม่ได้คำนวณ
+    redocking_validated: false
+    note: "กลายพันธุ์ Y340D/Y341D และเป็น complex กับ MEK1 ต้องลบส่วนที่ไม่เกี่ยวออกก่อน
+           ลิแกนด์คือ PLX4720 (type I.5) ซึ่งน่าจะเป็น DFG-in ไม่ตรงกับท่าที่ซอราเฟนิบต้องการ
+           ใช้เป็นชุดทดสอบความสม่ำเสมอเท่านั้น ห้ามใช้คัดเลือก และต้องบันทึกเป็นข้อจำกัด"
+
+  vegfr2_3wzd:
+    target: VEGFR2
+    set: 2
+    description: "VEGFR2 สภาวะ DFG-in (ชุดที่สอง)"
+    pdbqt: "receptors/vegfr2_3wzd.pdbqt"
+    pdb_id: "3WZD"
+    chain: "A"
+    center: [1.536, -6.661, 15.338]
+    size:   [22, 23, 30]
+    ref_ligand: "refs/3wzd_ligand.sdf"
+    conformational_state: "DFG-in"
+    redocking_validated: true
+    redock_rmsd: 0.62
+
+# ---------------------------------------------------------------------------
+# เกณฑ์ที่ประกาศไว้ล่วงหน้า (pre-registered) — 🔴 ห้ามแก้หลังเห็นผล
+# การแก้เกณฑ์หลังเห็นผลคือการเลือกเกณฑ์ที่ทำให้ผลออกมาสวย ซึ่งทำให้ผลไม่น่าเชื่อถือ
+# ---------------------------------------------------------------------------
+analysis:
+  redocking_rmsd_threshold: 2.00
+  k_values: [10, 20, 50]
+  primary_k: 20
+  bootstrap_rounds: 1000
+  random_baseline_repeats: 100
+  seed_variance_n_seeds: 20
+  calibration_split: 0.80       # แบ่งด้วย Bemis-Murcko scaffold
+
+# ---------------------------------------------------------------------------
+# การเลือกชุดโมเลกุลที่จะ dock (ตอนที่ 3 ของสเปก)
+# ---------------------------------------------------------------------------
+select:
+  random_seed: 42
+
+  # ชุด ground truth — กันไว้วัด Recall ของ cascade/active learning ทีหลัง
+  #
+  # เลือกแบบ "สุ่ม" โดยตั้งใจ ไม่ใช่เลือกแบบกระจาย
+  # เพราะชุดนี้ทำหน้าที่เป็น "ตัวแทนของประชากรทั้งหมด" ในการวัดว่าวิธีเรา
+  # หาโมเลกุลดี ๆ เจอกี่เปอร์เซ็นต์ ถ้าเลือกแบบกระจายจะเอนเอียงไปทาง
+  # โมเลกุลแปลก ๆ ที่อยู่ขอบ chemical space ทำให้ค่า Recall ที่วัดได้ไม่สะท้อนความจริง
+  ground_truth_size: 350
+
+  # ชุดเริ่มต้นสำหรับเทรน surrogate รอบแรก (= seed set ของ active learning รอบ 0)
+  #
+  # 🔴 เลือกด้วย MaxMinPicker ห้ามสุ่มธรรมดา
+  # เหตุผล: ชุดนี้คือ training set ของโมเดล ถ้าโมเลกุลกระจุกอยู่มุมเดียวของ
+  # chemical space โมเดลจะทำนายโมเลกุลนอกบริเวณนั้นไม่ได้ (extrapolation)
+  # การเลือกแบบกระจายให้ข้อมูลที่ครอบคลุมกว่าด้วยจำนวนเท่ากัน
+  seed_set_size: 500
+
+  # ใส่ซอราเฟนิบเป็นตัวแรกเสมอ เพราะเป็นสารอ้างอิงที่ต้องมีคะแนนแน่นอน
+  include_reference_first: true
