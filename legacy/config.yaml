@@ -1,0 +1,85 @@
+# ===========================================================
+# YSC Sorafenib project — docking configuration
+# แก้ไฟล์นี้ไฟล์เดียว ห้ามแก้พารามิเตอร์ในโค้ด
+# ค่าทุกค่าในนี้จะถูก log ลง results.csv เพื่อให้ทำซ้ำได้
+# ===========================================================
+
+run:
+  name: "ysc_main"
+  vina_exe: "C:/tools/vina/vina.exe"   # path เต็มของ vina.exe
+  workers: 6                            # i5-8300H = 4 คอร์/8 เธรด -> ลอง 6 ก่อน แล้วเทียบกับ 8
+  timeout_s: 900                        # กันงานค้าง (วินาที)
+  flush_every: 1                        # เขียนผลลง CSV ทุกกี่งาน (1 = ปลอดภัยที่สุด)
+  low_priority: true                    # ให้ docking หลีกทางเวลาเราใช้เครื่องเขียนโค้ด
+  keep_poses: true                      # ตั้ง false สำหรับชุด seed-variance (ไม่ต้องดูท่าการจับ)
+
+docking:
+  exhaustiveness: 8
+  num_modes: 9
+  energy_range: 3
+  seed: 42                              # seed หลัก; ชุด seed-variance จะ override ผ่าน worklist
+  cpu_per_job: 1                        # ต้องเป็น 1 เสมอ เพราะเราขนานที่ระดับงาน
+
+# -----------------------------------------------------------
+# โครงสร้างโปรตีน
+# center/size ได้จาก make_box.py (คำนวณจากลิแกนด์ที่ตกผลึกร่วม)
+# size แนะนำ: ขนาดลิแกนด์ + 8 Å ทุกแกน, ปัดขึ้นเป็นจำนวนเต็ม
+# ** ห้ามเปลี่ยน box หลังเริ่มรันชุดหลักแล้ว **
+# -----------------------------------------------------------
+receptors:
+
+  craf_model:
+    description: "C-RAF kinase domain, DFG-out homology model (template B-RAF 1UWH)"
+    set: 1                              # โครงสร้างชุดที่ 1 = ใช้คัดเลือก
+    pdbqt: "receptors/craf_model.pdbqt"
+    center: [0.000, 0.000, 0.000]       # TODO: จาก make_box.py
+    size:   [24, 24, 24]                # TODO
+    redocking_validated: false          # homology model ไม่มี co-crystal ligand -> ตรวจด้วย interaction pattern แทน
+    note: "ไม่ใช้ redocking RMSD เป็นเกณฑ์; ตรวจ hinge H-bond + back pocket contact"
+
+  vegfr2_4asd:
+    description: "VEGFR2 with sorafenib co-crystallized"
+    set: 1
+    pdbqt: "receptors/vegfr2_4asd.pdbqt"
+    center: [-23.259, 0.096, -10.064]
+    size:   [30, 25, 28]
+    ref_ligand: "refs/4asd_ligand.sdf"
+    redocking_validated: true
+
+  craf_9o0v:
+    description: "C-RAF from 9O0V (set 2, robustness only)"
+    set: 2
+    pdbqt: "receptors/craf_9o0v.pdbqt"
+    center: [0.000, 0.000, 0.000]       # TODO
+    size:   [24, 24, 24]                # TODO
+    note: "Y340D/Y341D mutant, complex กับ MEK1 -> ลบส่วนที่ไม่เกี่ยวออกก่อน; บันทึกเป็นข้อจำกัด"
+
+  vegfr2_3wzd:
+    description: "VEGFR2 DFG-in (set 2, robustness only)"
+    set: 2
+    pdbqt: "receptors/vegfr2_3wzd.pdbqt"
+    center: [1.536, -6.661, 15.338]
+    size:   [22, 23, 30]
+    ref_ligand: "refs/3wzd_ligand.sdf"
+    redocking_validated: true
+
+  braf_1uwh:
+    description: "B-RAF with sorafenib co-crystallized (reference target + protocol validation)"
+    set: 1
+    pdbqt: "receptors/braf_1uwh.pdbqt"
+    center: [74.739, 43.767, 66.120]
+    size:   [26, 30, 28]
+    ref_ligand: "refs/1uwh_sorafenib.sdf"
+    redocking_validated: true
+
+# -----------------------------------------------------------
+# เกณฑ์ที่ประกาศไว้ล่วงหน้า (pre-registered) — ห้ามแก้หลังเห็นผล
+# -----------------------------------------------------------
+analysis:
+  redocking_rmsd_threshold: 2.00
+  k_values: [10, 20, 50]
+  primary_k: 20
+  bootstrap_rounds: 1000
+  random_baseline_repeats: 100
+  seed_variance_n_seeds: 20
+  calibration_split: 0.80               # scaffold split (Bemis-Murcko)
