@@ -1,0 +1,225 @@
+# -*- coding: utf-8 -*-
+"""
+cli.py — ประตูเดียวที่เรียกทุกขั้นตอนของ pipeline ได้
+
+ทำไมต้องมี CLI รวม
+---------------------------------------------------------------------------
+แต่ละโมดูลมี CLI ของตัวเองอยู่แล้ว แต่การจำว่าขั้นตอนไหนอยู่โมดูลไหน
+เป็นภาระที่ไม่จำเป็น และทำให้คนที่มาอ่าน repo ทีหลัง (รวมถึงกรรมการ)
+ไม่เห็นภาพรวมว่า pipeline มีกี่ขั้นและเรียงกันอย่างไร
+
+ไฟล์นี้จึงเป็นสารบัญที่รันได้ พิมพ์ `python -m src.cli` เปล่า ๆ
+จะเห็นทุกขั้นตอนเรียงตามลำดับที่ต้องทำ
+
+ลำดับการใช้งานทั้งโครงงาน
+---------------------------------------------------------------------------
+    python -m src.cli generate --mode import --csv ligands/library_filtered.csv
+    python -m src.cli select
+    python -m src.cli etl-chembl
+    python -m src.cli benchmark            # วัดว่าเครื่องนี้ควรรันกี่ process
+    python -m src.cli enqueue              # สร้างคิวงาน docking
+    python -m src.cli dock --shard 0 --of 2
+    python -m src.cli status               # ดูความคืบหน้า
+    python -m src.cli complexity           # วัดเวลา Pareto สองเวอร์ชัน
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import Sequence
+
+# ลำดับขั้นตอนของ pipeline พร้อมคำอธิบายสั้น ๆ
+# เก็บเป็นข้อมูลเพื่อให้ข้อความช่วยเหลือกับการส่งต่อคำสั่งใช้แหล่งเดียวกัน
+STEPS: list[tuple[str, str, str]] = [
+    ("generate",   "src.generate",  "ตอนที่ 1 — สร้างไลบรารีด้วย CReM หรือนำเข้าของเดิม"),
+    ("select",     "src.select",    "ตอนที่ 3 — แบ่ง ground truth / seed set / ที่เหลือ"),
+    ("etl-chembl", "src.etl_chembl", "ตอนที่ 4 — ดึงและคัดกรอง IC50 จาก ChEMBL"),
+    ("benchmark",  "src.benchmark", "ตอนที่ 5 — วัดว่าเครื่องนี้ควรรัน docking กี่ process"),
+    ("enqueue",    "src.worker",    "ตอนที่ 5 — สร้างคิวงาน docking"),
+    ("dock",       "src.worker",    "ตอนที่ 5 — เริ่ม docking (รองรับ --shard N --of M)"),
+    ("status",     "src.worker",    "ตอนที่ 5 — ดูความคืบหน้าของคิวงาน"),
+    ("complexity", "src.rank",      "ตอนที่ 8 — วัดเวลา Pareto front สองเวอร์ชัน"),
+    ("doctor",     "src.cli",       "ตรวจสภาพแวดล้อมของเครื่องนี้ (รันก่อนเริ่มงานบนเครื่องใหม่)"),
+]
+
+
+# แพ็กเกจที่ต้องมีเวอร์ชันตรงกันทั้งสองเครื่อง
+# 🔴 ถ้าเวอร์ชันต่างกัน ผลการคำนวณอาจต่างกันโดยไม่มีใครรู้
+# RDKit คนละเวอร์ชันให้ canonical SMILES ต่างกันได้
+# Meeko คนละเวอร์ชันเขียน PDBQT ต่างกันได้ -> คะแนน docking ต่าง
+REQUIRED_PACKAGES = [
+    ("rdkit", "2026.09.1"),
+    ("meeko", "0.8.0"),
+    ("crem", "0.3.2"),
+    ("dimorphite-dl", "2.1.0"),
+    ("numpy", None),
+    ("scipy", None),
+    ("pandas", None),
+    ("scikit-learn", None),
+    ("psutil", None),
+    ("pyyaml", None),
+    ("pytest", None),
+]
+
+
+def normalize_version(v: str) -> tuple:
+    """
+    แปลงเลขเวอร์ชันให้เทียบกันได้ตรงความหมาย ไม่ใช่เทียบตัวอักษร
+
+    pip ตัดศูนย์นำหน้าออก "2026.09.1" จึงกลายเป็น "2026.9.1"
+    ซึ่งเป็นเวอร์ชันเดียวกัน แต่ถ้าเทียบเป็นสตริงจะบอกว่าไม่ตรง
+    ทำให้ขึ้นคำเตือนผิด ๆ แล้วผู้ใช้จะเริ่มไม่เชื่อคำเตือนของเรา
+    ซึ่งอันตรายกว่าไม่มีคำเตือนเลย
+    """
+    parts = []
+    for chunk in str(v).replace("-", ".").split("."):
+        parts.append(int(chunk) if chunk.isdigit() else chunk)
+    return tuple(parts)
+
+
+def run_doctor(argv: Sequence[str]) -> int:
+    """
+    ตรวจว่าเครื่องนี้พร้อมทำงานไหม และเวอร์ชันตรงกับที่โครงงานกำหนดหรือเปล่า
+
+    รันก่อนเริ่มงานบนเครื่องใหม่เสมอ เพราะถ้าเวอร์ชันต่างกันระหว่างสองเครื่อง
+    ผลที่ได้จะเทียบกันไม่ได้ และจะรู้ตัวก็ต่อเมื่อ dock ไปหลายพันงานแล้ว
+    """
+    import importlib
+    import importlib.metadata as md
+    import platform
+    from pathlib import Path
+
+    print("=" * 66)
+    print("ตรวจสภาพแวดล้อมของเครื่องนี้")
+    print("=" * 66)
+    print("ระบบปฏิบัติการ : {} {}".format(platform.system(), platform.release()))
+    print("Python         : {}".format(platform.python_version()))
+    print()
+
+    problems: list[str] = []
+    print("{:<18}{:<16}{:<16}{}".format("แพ็กเกจ", "ที่มี", "ที่ต้องการ", "ผล"))
+    print("-" * 66)
+    for name, wanted in REQUIRED_PACKAGES:
+        try:
+            got = md.version(name)
+        except Exception:
+            print("{:<18}{:<16}{:<16}{}".format(name, "ไม่มี", wanted or "-", "ขาด"))
+            problems.append("ไม่ได้ติดตั้ง {}".format(name))
+            continue
+        if wanted and normalize_version(got) != normalize_version(wanted):
+            print("{:<18}{:<16}{:<16}{}".format(name, got, wanted, "เวอร์ชันไม่ตรง"))
+            problems.append("{} เป็น {} แต่ต้องการ {}".format(name, got, wanted))
+        else:
+            print("{:<18}{:<16}{:<16}{}".format(name, got, wanted or "-", "ผ่าน"))
+
+    print()
+    config_path = Path("config/config.yaml")
+    if config_path.exists():
+        from .db import config_hash, load_config
+        cfg = load_config(config_path)
+        print("config hash    : {}".format(config_hash(cfg)[:16]))
+        print("  🔴 ค่านี้ต้องตรงกันทั้งสองเครื่อง ถ้าต่างแปลว่าใช้พารามิเตอร์คนละชุด")
+        vina = cfg.get("docking", {}).get("vina_exe")
+        if vina:
+            exists = Path(vina).exists()
+            print("vina           : {}  {}".format(
+                vina, "พบไฟล์" if exists else "ไม่พบไฟล์"))
+            if not exists:
+                problems.append("ไม่พบ vina ที่ {}".format(vina))
+    else:
+        problems.append("ไม่พบ config/config.yaml — อยู่ผิดโฟลเดอร์หรือยังไม่ได้ clone")
+        print("ไม่พบ config/config.yaml")
+        print("  ต้องรันคำสั่งนี้จากโฟลเดอร์ที่ clone repo มา")
+
+    print()
+    if problems:
+        print("พบปัญหา {} อย่าง:".format(len(problems)))
+        for p in problems:
+            print("  - {}".format(p))
+        return 1
+    print("พร้อมทำงาน")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    lines = ["ขั้นตอนทั้งหมดของ pipeline เรียงตามลำดับที่ต้องทำ:", ""]
+    for name, _module, desc in STEPS:
+        lines.append("  {:<12} {}".format(name, desc))
+    lines += [
+        "",
+        "ดูตัวเลือกของแต่ละขั้นตอน:  python -m src.cli <ขั้นตอน> --help",
+        "",
+        "ตัวอย่างการแบ่งงานสองเครื่อง:",
+        "  เครื่อง A:  python -m src.cli dock --shard 0 --of 2",
+        "  เครื่อง B:  python -m src.cli dock --shard 1 --of 2",
+    ]
+    return argparse.ArgumentParser(
+        prog="python -m src.cli",
+        description="\n".join(lines),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        add_help=True,
+    )
+
+
+def dispatch(command: str, rest: Sequence[str]) -> int:
+    """
+    ส่งต่อคำสั่งไปยังโมดูลที่รับผิดชอบ
+
+    ขั้นตอน enqueue / dock / status เป็น subcommand ของ src.worker อยู่แล้ว
+    จึงแปลงชื่อให้ตรงกันก่อนส่งต่อ ส่วนขั้นตอนอื่นส่งอาร์กิวเมนต์ไปตรง ๆ
+    """
+    if command in {"enqueue", "status"}:
+        from .worker import main as worker_main
+        return worker_main([command, *rest])
+
+    if command == "dock":
+        # "dock" ของ CLI รวม = "run" ของ src.worker
+        from .worker import main as worker_main
+        return worker_main(["run", *rest])
+
+    if command == "generate":
+        from .generate import main as m
+        return m(list(rest))
+
+    if command == "select":
+        from .select import main as m
+        return m(list(rest))
+
+    if command == "etl-chembl":
+        from .etl_chembl import main as m
+        return m(list(rest))
+
+    if command == "benchmark":
+        from .benchmark import main as m
+        return m(list(rest))
+
+    if command == "complexity":
+        from .rank import main as m
+        return m(list(rest))
+
+    if command == "doctor":
+        return run_doctor(rest)
+
+    raise ValueError("ไม่รู้จักขั้นตอน: {}".format(command))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    known = {name for name, _m, _d in STEPS}
+
+    if not args or args[0] in {"-h", "--help", "help"}:
+        build_parser().print_help()
+        return 0
+
+    command = args[0]
+    if command not in known:
+        print("ไม่รู้จักขั้นตอน '{}'\n".format(command))
+        build_parser().print_help()
+        return 2
+
+    return dispatch(command, args[1:])
+
+
+if __name__ == "__main__":                                 # pragma: no cover
+    sys.exit(main())
