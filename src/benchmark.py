@@ -156,6 +156,12 @@ def best_usable(rows: Sequence[BenchmarkRow]) -> BenchmarkRow | None:
     return max(usable, key=lambda r: r.jobs_per_hour) if usable else None
 
 
+# ถ้างานแต่ละชิ้นสั้นกว่านี้ ต้นทุนการเปิด process จะมีน้ำหนักมากจนผลเพี้ยน
+# Windows สร้าง process ด้วย spawn ซึ่งต้องเปิด Python ใหม่ทั้งตัว ~0.3 วินาที
+# ส่วน Linux ใช้ fork ซึ่งเกือบฟรี ผลจึงต่างกันมากระหว่างสองระบบ
+MIN_SECONDS_PER_JOB_FOR_RELIABLE_RESULT = 2.0
+
+
 def format_table(rows: Sequence[BenchmarkRow], topology: Mapping[str, int]) -> str:
     """ตารางผลที่อ่านง่ายและก๊อปลงรายงานได้"""
     lines = [
@@ -171,6 +177,18 @@ def format_table(rows: Sequence[BenchmarkRow], topology: Mapping[str, int]) -> s
             r.n_processes, r.n_threads_per_job, r.seconds_per_job,
             r.jobs_per_hour, r.cpu_seconds,
             "ใช่" if r.reproducible else "ไม่ (--cpu>1 ทำซ้ำไม่ได้)"))
+
+    shortest = min((r.seconds_per_job for r in rows if r.n_jobs), default=0.0)
+    if 0 < shortest < MIN_SECONDS_PER_JOB_FOR_RELIABLE_RESULT:
+        lines += [
+            "",
+            "⚠️  งานแต่ละชิ้นใช้เวลาแค่ {:.2f} วินาที ซึ่งสั้นเกินกว่าจะวัดได้แม่น".format(
+                shortest),
+            "    การเปิด process ใหม่บน Windows ใช้เวลาราว 0.3 วินาทีต่อตัว (วิธี spawn)",
+            "    ถ้างานสั้นกว่านี้มาก ต้นทุนการเปิดจะกลบประโยชน์ของการขนานจนหมด",
+            "    ทำให้ผลบอกว่า 'ขนานแล้วช้ากว่า' ซึ่งไม่จริงกับงาน docking จริง",
+            "    งาน docking จริงใช้ 30-60 วินาที ควร benchmark ด้วยลิแกนด์จริง",
+        ]
 
     best = best_usable(rows)
     if best is not None:

@@ -31,6 +31,12 @@ def _slow_job(job_id: int) -> float:
     return 0.15
 
 
+def _long_job(job_id: int) -> float:
+    """งานที่นานพอจะกลบต้นทุนการเปิด process บน Windows (spawn ~0.3 วินาที)"""
+    time.sleep(1.0)
+    return 1.0
+
+
 def _instant_job(job_id: int) -> float:
     return 0.01
 
@@ -75,18 +81,46 @@ def test_topology_reports_sane_numbers():
 # การวัด
 # ===========================================================================
 
-def test_more_processes_finish_faster(tmp_path):
+def test_benchmark_measures_wall_time_for_each_combination():
     """
-    งานที่ขนานกันได้ ควรเสร็จเร็วขึ้นเมื่อใช้ process มากขึ้น
+    ทุกคู่ที่ทดสอบต้องมีเวลาที่วัดได้จริง และจำนวนงานถูกต้อง
 
-    ใช้งานปลอมที่หน่วงเวลาจริง เพื่อให้การวัด wall time มีความหมาย
+    ไม่ยืนยันว่าคู่ไหนเร็วกว่า เพราะ **นั่นคือสิ่งที่ benchmark มีไว้วัด**
+    ไม่ใช่สิ่งที่เรารู้ล่วงหน้า คำตอบต่างกันตามเครื่องและตามความยาวของงาน
     """
     jobs = list(range(4))
     rows = run_benchmark(_slow_job, jobs, grid=[(1, 4), (4, 1)], logical_threads=4)
 
+    assert len(rows) == 2
+    for r in rows:
+        assert r.wall_seconds > 0
+        assert r.n_jobs == 4
+        assert r.jobs_per_hour > 0
+
+
+@pytest.mark.slow
+def test_parallel_beats_serial_when_jobs_are_long_enough():
+    """
+    🔴 การขนานช่วยได้ก็ต่อเมื่องานแต่ละชิ้นนานกว่าต้นทุนการเปิด process
+
+    เทสต์นี้เคยเขียนด้วยงานยาว 0.15 วินาที แล้วผ่านบน Linux แต่ **fail บน Windows**
+    เพราะสองระบบสร้าง process คนละวิธี:
+      - Linux ใช้ fork   ลูกได้หน่วยความจำแม่มาเลย เกือบฟรี
+      - Windows ใช้ spawn ต้องเปิด Python ใหม่ทั้งตัว ~0.3 วินาทีต่อ process
+
+    งาน 0.15 วินาทีจึงถูกต้นทุนการเปิด process กลบจนขนานแล้วช้ากว่าเดิม
+
+    ผลต่อการใช้งานจริง: งาน docking ใช้เวลา 30-60 วินาที ต้นทุนนี้จึงไม่สำคัญ
+    แต่ถ้า benchmark ด้วยงานสั้น ๆ จะได้คำแนะนำที่ผิด
+    """
+    jobs = list(range(4))
+    rows = run_benchmark(_long_job, jobs, grid=[(1, 4), (4, 1)], logical_threads=4)
+
     serial = next(r for r in rows if r.n_processes == 1)
     parallel = next(r for r in rows if r.n_processes == 4)
-    assert parallel.wall_seconds < serial.wall_seconds
+    assert parallel.wall_seconds < serial.wall_seconds, (
+        "งานยาว 1 วินาที x 4 ชิ้น: ขนาน {:.2f} วิ ควรเร็วกว่าเรียงลำดับ {:.2f} วิ"
+        .format(parallel.wall_seconds, serial.wall_seconds))
 
 
 def test_results_sorted_fastest_first():
@@ -199,3 +233,26 @@ def test_module_level_job_functions_are_picklable():
 
     assert pickle.loads(pickle.dumps(_instant_job)) is _instant_job
     assert pickle.loads(pickle.dumps(_slow_job)) is _slow_job
+
+
+def test_table_warns_when_jobs_too_short_to_measure():
+    """
+    ถ้างานสั้นเกินไป ต้องเตือนว่าผลอาจเพี้ยนเพราะต้นทุนการเปิด process
+
+    เป็นบทเรียนจากการรันจริงบน Windows: งาน 0.15 วินาทีทำให้ขนานแล้วช้ากว่า
+    ซึ่งไม่จริงกับงาน docking จริงที่ใช้ 30-60 วินาที
+    ถ้าไม่เตือน ผู้ใช้อาจตั้งค่าตามผลที่ผิดแล้วรัน docking ช้ากว่าที่ควร
+    """
+    short_jobs = [BenchmarkRow(4, 1, 10, 2.0, 1.0),    # 0.2 วินาทีต่องาน
+                  BenchmarkRow(1, 4, 10, 1.0, 1.0)]
+    text = format_table(short_jobs, {"physical_cores": 4, "logical_threads": 4})
+    assert "สั้นเกินกว่าจะวัดได้แม่น" in text
+    assert "spawn" in text
+
+
+def test_table_has_no_warning_for_realistic_job_lengths():
+    """งานยาวระดับ docking จริงต้องไม่ขึ้นคำเตือน"""
+    realistic = [BenchmarkRow(8, 1, 10, 450.0, 3500.0),   # 45 วินาทีต่องาน
+                 BenchmarkRow(4, 2, 10, 500.0, 3600.0)]
+    text = format_table(realistic, {"physical_cores": 8, "logical_threads": 16})
+    assert "สั้นเกินกว่าจะวัดได้แม่น" not in text

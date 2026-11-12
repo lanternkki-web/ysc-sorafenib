@@ -1,3 +1,3 @@
-step8b-cli (2026-11-12)
-254 tests
-add: src/cli.py unified entry point + doctor (cross-machine version check)
+step8c-fix (2026-11-12)
+257 tests
+fix: benchmark test assumed parallel always faster (fails on Windows spawn)
