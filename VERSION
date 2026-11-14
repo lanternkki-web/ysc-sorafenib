@@ -1,3 +1,3 @@
-step8c-fix (2026-11-12)
-257 tests
-fix: benchmark test assumed parallel always faster (fails on Windows spawn)
+step8d-merge (2026-11-14)
+269 tests
+add: merge_results.py (combine docking output dirs + detect conflicting scores)
