@@ -46,7 +46,7 @@ cd C:\YSC-sorafenib
 python -m pytest -v
 ```
 
-ผลลัพธ์ที่ถูกต้องคือ `269 passed`
+ผลลัพธ์ที่ถูกต้องคือ `271 passed`
 
 ---
 

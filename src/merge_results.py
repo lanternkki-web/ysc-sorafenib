@@ -137,6 +137,7 @@ def find_results_files(directory: str | Path) -> list[Path]:
 def merge(
     sources: Sequence[str | Path],
     affinity_tolerance: float = 0.0,
+    add_source_column: bool = True,
 ) -> tuple[list[dict[str, str]], MergeReport]:
     """
     รวมผลจากหลายแหล่ง คืน (แถวที่รวมแล้ว, รายงาน)
@@ -144,6 +145,14 @@ def merge(
     affinity_tolerance = 0.0 หมายถึงต้องตรงกันเป๊ะ
     ซึ่งเป็นสิ่งที่ควรเป็น เพราะ Vina กำหนดผลแน่นอนเมื่อ seed และ cpu คงที่
     (CLAUDE.md ระบุว่าความต่างระหว่างสองเครื่องต้องเป็น 0.0000)
+
+    add_source_column เพิ่มคอลัมน์ _source บอกว่าแถวนี้มาจากโฟลเดอร์ไหน
+    ------------------------------------------------------------------
+    จำเป็นเพราะ results.csv ของ dock_runner บันทึก vina_exe ไว้เป็น path
+    สัมพัทธ์ ("vina.exe") ซึ่งเหมือนกันทุกเครื่อง พอรวมผลเครื่อง A กับ B แล้ว
+    จะตรวจย้อนไม่ได้เลยว่าแถวไหนมาจากเครื่องอะไร
+
+    ข้อมูลนี้จำเป็นตอนเขียนรายงานและตอนไล่หาสาเหตุถ้าเจอค่าผิดปกติ
     """
     report = MergeReport()
     by_job: dict[str, dict[str, str]] = {}
@@ -173,7 +182,10 @@ def merge(
             if jid in by_job:
                 report.duplicate_rows += 1
             else:
-                by_job[jid] = row
+                stored = dict(row)
+                if add_source_column:
+                    stored["_source"] = label
+                by_job[jid] = stored
 
     report.unique_jobs = len(by_job)
 

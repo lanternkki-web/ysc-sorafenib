@@ -220,3 +220,33 @@ def test_write_merged_roundtrip(tmp_path):
     back = read_results(out)
     assert len(back) == 2
     assert {r["job_id"] for r in back} == {r["job_id"] for r in merged}
+
+
+def test_merged_rows_record_their_source(tmp_path):
+    """
+    🔴 แถวที่รวมแล้วต้องบอกได้ว่ามาจากโฟลเดอร์ไหน
+
+    results.csv ของ dock_runner บันทึก vina_exe เป็น path สัมพัทธ์ ("vina.exe")
+    ซึ่งเหมือนกันทุกเครื่อง ตรวจแล้วบนเครื่องจริงยืนยันว่าเป็นแบบนี้
+    พอรวมผลเครื่อง A กับ B จึงตรวจย้อนไม่ได้ว่าแถวไหนมาจากเครื่องอะไร
+
+    ข้อมูลนี้จำเป็นตอนเขียนรายงาน และตอนไล่หาสาเหตุถ้าเจอค่าผิดปกติ
+    """
+    a = tmp_path / "machine_a"
+    b = tmp_path / "machine_b"
+    make_results(a, [row("SOR00001")])
+    make_results(b, [row("SOR00002")])
+
+    merged, _report = merge([a, b])
+
+    sources = {r["job_id"]: r["_source"] for r in merged}
+    assert "machine_a" in sources["SOR00001__craf_model__s42"]
+    assert "machine_b" in sources["SOR00002__craf_model__s42"]
+
+
+def test_source_column_can_be_turned_off(tmp_path):
+    """ปิดได้ถ้าต้องการ schema เดิมเป๊ะเพื่อให้เครื่องมืออื่นอ่านต่อ"""
+    a = tmp_path / "a"
+    make_results(a, [row("SOR00001")])
+    merged, _ = merge([a], add_source_column=False)
+    assert "_source" not in merged[0]
