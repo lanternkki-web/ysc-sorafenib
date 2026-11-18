@@ -164,6 +164,151 @@ def analyse(
     return report
 
 
+def diagnose_failures(
+    directory: str | Path,
+    library_csv: str | Path,
+) -> dict[str, Any]:
+    """
+    หาว่าโมเลกุลที่ล้มเหลวต่างจากโมเลกุลทั่วไปอย่างไร
+
+    timeout ของ Vina มักเกิดกับโมเลกุลที่มีพันธะหมุนได้เยอะ เพราะจำนวนท่าที่ต้อง
+    ค้นหาโตแบบทวีคูณตามจำนวนพันธะที่หมุนได้ โมเลกุลที่มี 12 พันธะหมุนได้
+    ใช้เวลานานกว่าตัวที่มี 6 พันธะหลายเท่า ไม่ใช่แค่สองเท่า
+
+    ฟังก์ชันนี้เทียบคุณสมบัติของกลุ่มที่ล้มเหลวกับทั้งไลบรารี
+    ถ้าค่ามัธยฐานต่างกันชัดเจน แปลว่าเจอสาเหตุแล้ว ไม่ต้องเดา
+    """
+    directory = Path(directory)
+    failures = read_csv(directory / "failures.csv")
+    library = read_csv(Path(library_csv))
+    if not failures or not library:
+        return {}
+
+    failed_ids = {(f.get("ligand_id") or "").strip() for f in failures}
+    by_id = {(r.get("ligand_id") or "").strip(): r for r in library}
+
+    numeric_cols = ["MW", "cLogP", "HBD", "HBA", "TPSA", "RotB",
+                    "QED", "SA_score", "n_heavy_atoms"]
+    present = [c for c in numeric_cols if c in library[0]]
+
+    def values(rows, col):
+        out = []
+        for r in rows:
+            try:
+                out.append(float(r[col]))
+            except (KeyError, TypeError, ValueError):
+                continue
+        return out
+
+    failed_rows = [by_id[i] for i in failed_ids if i in by_id]
+    out: dict[str, Any] = {
+        "n_failed_ligands": len(failed_ids),
+        "n_found_in_library": len(failed_rows),
+        "columns": {},
+    }
+    for col in present:
+        all_v = values(library, col)
+        bad_v = values(failed_rows, col)
+        if not all_v or not bad_v:
+            continue
+        out["columns"][col] = {
+            "library_median": statistics.median(all_v),
+            "failed_median": statistics.median(bad_v),
+            "library_max": max(all_v),
+            "failed_min": min(bad_v),
+            "failed_max": max(bad_v),
+        }
+    return out
+
+
+def format_failure_diagnosis(diag: Mapping[str, Any]) -> str:
+    """ตารางเทียบคุณสมบัติของกลุ่มที่ล้มเหลวกับทั้งไลบรารี"""
+    if not diag or not diag.get("columns"):
+        return "ไม่มีข้อมูลเพียงพอสำหรับวินิจฉัย (ต้องมี failures.csv และไฟล์ไลบรารี)"
+
+    lines = [
+        "",
+        "เทียบคุณสมบัติ: กลุ่มที่ล้มเหลว ({} ตัว) เทียบทั้งไลบรารี".format(
+            diag["n_found_in_library"]),
+        "-" * 70,
+        "{:<14}{:>14}{:>14}{:>16}".format(
+            "คุณสมบัติ", "ไลบรารี", "ที่ล้มเหลว", "ต่างกัน"),
+    ]
+    for col, v in diag["columns"].items():
+        lib, bad = v["library_median"], v["failed_median"]
+        if lib:
+            diff = "{:+.0f}%".format(100 * (bad - lib) / abs(lib))
+        else:
+            diff = "-"
+        lines.append("{:<14}{:>14.2f}{:>14.2f}{:>16}".format(col, lib, bad, diff))
+
+    rot = diag["columns"].get("RotB")
+    if rot and rot["failed_median"] > rot["library_median"] * 1.3:
+        lines += [
+            "",
+            "🔴 กลุ่มที่ล้มเหลวมีพันธะหมุนได้มากกว่าค่ากลางของไลบรารีอย่างชัดเจน",
+            "   จำนวนท่าที่ Vina ต้องค้นหาโตแบบทวีคูณตามจำนวนพันธะที่หมุนได้",
+            "   นี่คือสาเหตุของ timeout และเป็นข้อจำกัดที่ต้องเขียนลงรายงาน",
+        ]
+    return "\n".join(lines)
+
+
+def filtered_worklist(
+    worklist_csv: str | Path,
+    directory: str | Path,
+    out_csv: str | Path,
+    max_attempts: int = 1,
+) -> dict[str, int]:
+    """
+    สร้าง worklist ใหม่ที่ตัดทั้งงานที่เสร็จแล้วและงานที่ล้มเหลวซ้ำ ๆ ออก
+
+    🔴 ทำไมจำเป็น
+    ------------------------------------------------------------------
+    dock_runner.py อ่านเฉพาะ results.csv เพื่อตัดสินว่างานไหนทำแล้ว
+    มันไม่อ่าน failures.csv เลย งานที่ล้มเหลวจึงถูกลองใหม่ทุกครั้งที่รันใหม่
+    และ timeout แต่ละครั้งกินเวลาเต็มเพดาน (900 วินาที)
+
+    ถ้ามีงานพัง 21 ชิ้นแล้วรันใหม่ 3 ครั้ง = 15.75 CPU-hours หายไป
+    กับงานที่ไม่มีวันสำเร็จ
+
+    worklist ที่กรองแล้วทำให้รันต่อโดยไม่เสียเวลากับงานเหล่านั้น
+    ส่วนงานที่พังจะถูกบันทึกไว้ใน attrition table ตามปกติ
+    """
+    directory = Path(directory)
+    jobs = read_csv(Path(worklist_csv))
+    done = {(r.get("job_id") or "").strip()
+            for r in read_csv(directory / "results.csv")}
+
+    fail_counts: Counter = Counter()
+    for f in read_csv(directory / "failures.csv"):
+        jid = (f.get("job_id") or "").strip()
+        if jid:
+            fail_counts[jid] += 1
+    skip_failed = {j for j, n in fail_counts.items() if n >= max_attempts}
+
+    def job_id(row: Mapping[str, str]) -> str:
+        return "{}__{}__s{}".format(
+            row.get("ligand_id"), row.get("receptor"), row.get("seed") or 42)
+
+    keep = [j for j in jobs
+            if job_id(j) not in done and job_id(j) not in skip_failed]
+
+    out = Path(out_csv)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if jobs:
+        with io.open(out, "w", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(jobs[0].keys()))
+            w.writeheader()
+            w.writerows(keep)
+
+    return {
+        "total": len(jobs),
+        "already_done": len(done),
+        "skipped_failed": len(skip_failed),
+        "remaining": len(keep),
+    }
+
+
 def estimate_remaining(report: RunReport, n_remaining: int) -> dict[str, float]:
     """
     ประมาณเวลาที่เหลือจากสองมุมมอง
@@ -241,6 +386,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     help="จำนวนงานที่เหลือ เพื่อประมาณเวลา")
     ap.add_argument("--gap-minutes", type=float, default=15.0,
                     help="ไม่มีงานเสร็จนานกว่านี้ = ถือว่าเครื่องหยุด (ค่าเริ่มต้น 15)")
+    ap.add_argument("--library", help="library_filtered.csv เพื่อวินิจฉัยว่าทำไมงานถึงล้มเหลว")
+    ap.add_argument("--rebuild-worklist", nargs=2, metavar=("WORKLIST", "OUT"),
+                    help="สร้าง worklist ใหม่ที่ตัดงานเสร็จแล้วและงานที่พังซ้ำออก")
     ap.add_argument("--json", help="เขียนผลเป็น JSON ที่ path นี้")
     args = ap.parse_args(argv)
 
@@ -250,6 +398,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     print(format_report(report, args.remaining))
+
+    if args.library:
+        diag = diagnose_failures(args.directory, args.library)
+        print(format_failure_diagnosis(diag))
+
+    if args.rebuild_worklist:
+        src_wl, out_wl = args.rebuild_worklist
+        info = filtered_worklist(src_wl, args.directory, out_wl)
+        print()
+        print("สร้าง worklist ใหม่ -> {}".format(out_wl))
+        for k, v in info.items():
+            print("  {:<20}{:>8,}".format(k, v))
+        print()
+        print("  รันต่อด้วย worklist นี้จะไม่เสียเวลากับงานที่พังซ้ำอีก")
 
     if args.json:
         payload = {

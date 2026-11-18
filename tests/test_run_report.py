@@ -184,3 +184,144 @@ def test_missing_directory_returns_empty_report(tmp_path):
 def test_timestamp_parsing_is_forgiving(value, ok):
     """ข้อมูลเสียบางแถวต้องไม่ทำให้ทั้งรายงานพัง"""
     assert (parse_timestamp(value) is not None) is ok
+
+
+# ===========================================================================
+# วินิจฉัยสาเหตุที่งานล้มเหลว
+# ===========================================================================
+
+def write_library(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with io.open(path, "w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["ligand_id", "MW", "RotB", "cLogP"])
+        w.writeheader()
+        w.writerows(rows)
+
+
+def test_diagnosis_shows_failures_are_more_flexible(tmp_path):
+    """
+    🔴 ต้องชี้ได้ว่าโมเลกุลที่ล้มเหลวต่างจากตัวอื่นอย่างไร
+
+    timeout ของ Vina เกิดกับโมเลกุลที่มีพันธะหมุนได้เยอะ เพราะจำนวนท่าที่ต้อง
+    ค้นหาโตแบบทวีคูณตามจำนวนพันธะ ไม่ใช่โตแบบเชิงเส้น
+
+    ถ้าชี้สาเหตุไม่ได้ จะแก้ไม่ถูกจุด และเขียนข้อจำกัดในรายงานไม่ได้
+    """
+    from src.run_report import diagnose_failures, format_failure_diagnosis
+
+    d = tmp_path / "run"
+    write_run(d, [(i, 60.0) for i in range(10)], failures=["timeout"] * 3)
+
+    # แก้ failures.csv ให้มี ligand_id จริง
+    with io.open(d / "failures.csv", "w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["job_id", "ligand_id", "reason"])
+        w.writeheader()
+        for i in (3003, 3016, 3017):
+            w.writerow({"job_id": "SOR0{}__craf__s42".format(i),
+                        "ligand_id": "SOR0{}".format(i), "reason": "timeout"})
+
+    lib = tmp_path / "library.csv"
+    rows = [{"ligand_id": "SOR{:05d}".format(i), "MW": 450, "RotB": 5, "cLogP": 6.0}
+            for i in range(1, 100)]
+    # สามตัวที่พังมีพันธะหมุนได้เยอะกว่ามาก
+    rows += [{"ligand_id": "SOR0{}".format(i), "MW": 530, "RotB": 13, "cLogP": 7.5}
+             for i in (3003, 3016, 3017)]
+    write_library(lib, rows)
+
+    diag = diagnose_failures(d, lib)
+    assert diag["n_found_in_library"] == 3
+    assert diag["columns"]["RotB"]["failed_median"] > diag["columns"]["RotB"]["library_median"]
+
+    text = format_failure_diagnosis(diag)
+    assert "พันธะหมุนได้มากกว่า" in text
+    assert "ทวีคูณ" in text
+
+
+def test_diagnosis_without_library_is_graceful(tmp_path):
+    from src.run_report import diagnose_failures, format_failure_diagnosis
+    d = tmp_path / "run"
+    write_run(d, [(i, 60.0) for i in range(5)])
+    assert diagnose_failures(d, tmp_path / "ไม่มีไฟล์.csv") == {}
+    assert "ไม่มีข้อมูลเพียงพอ" in format_failure_diagnosis({})
+
+
+# ===========================================================================
+# 🔴 สร้าง worklist ที่ข้ามงานพัง
+# ===========================================================================
+
+def test_rebuilt_worklist_skips_done_and_failed(tmp_path):
+    """
+    🔴 dock_runner อ่านแค่ results.csv ไม่อ่าน failures.csv
+
+    งานที่ล้มเหลวจึงถูกลองใหม่ทุกครั้งที่รันใหม่ และ timeout แต่ละครั้ง
+    กินเวลาเต็มเพดาน 900 วินาที ยืนยันจากข้อมูลจริงแล้วว่าโมเลกุลเดิม
+    ถูกลองซ้ำข้ามวัน
+
+    worklist ที่กรองแล้วตัดทั้งงานที่เสร็จและงานที่พังออก
+    """
+    from src.run_report import filtered_worklist
+
+    d = tmp_path / "run"
+    d.mkdir(parents=True)
+
+    with io.open(d / "results.csv", "w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["job_id", "wall_s", "timestamp_utc"])
+        w.writeheader()
+        w.writerow({"job_id": "SOR00001__craf__s42", "wall_s": 80,
+                    "timestamp_utc": BASE.isoformat()})
+
+    with io.open(d / "failures.csv", "w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["job_id", "ligand_id", "reason"])
+        w.writeheader()
+        w.writerow({"job_id": "SOR03003__craf__s42",
+                    "ligand_id": "SOR03003", "reason": "timeout"})
+
+    wl = tmp_path / "worklist.csv"
+    with io.open(wl, "w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["ligand_id", "receptor", "seed"])
+        w.writeheader()
+        for lig in ["SOR00001", "SOR00002", "SOR03003"]:
+            w.writerow({"ligand_id": lig, "receptor": "craf", "seed": 42})
+
+    out = tmp_path / "worklist_clean.csv"
+    info = filtered_worklist(wl, d, out)
+
+    assert info["total"] == 3
+    assert info["already_done"] == 1
+    assert info["skipped_failed"] == 1
+    assert info["remaining"] == 1
+
+    kept = [r["ligand_id"] for r in read_csv_helper(out)]
+    assert kept == ["SOR00002"], "ต้องเหลือเฉพาะงานที่ยังไม่เคยทำและไม่เคยพัง"
+
+
+def read_csv_helper(path):
+    with io.open(path, encoding="utf-8-sig", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def test_rebuilt_worklist_can_allow_retries(tmp_path):
+    """ถ้าอยากให้ลองซ้ำก่อนตัดทิ้ง ตั้ง max_attempts ได้"""
+    from src.run_report import filtered_worklist
+
+    d = tmp_path / "run"
+    d.mkdir(parents=True)
+    (d / "results.csv").write_text("job_id,wall_s,timestamp_utc\n", encoding="utf-8")
+    with io.open(d / "failures.csv", "w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["job_id", "ligand_id", "reason"])
+        w.writeheader()
+        w.writerow({"job_id": "SOR00005__craf__s42",
+                    "ligand_id": "SOR00005", "reason": "timeout"})
+
+    wl = tmp_path / "wl.csv"
+    with io.open(wl, "w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["ligand_id", "receptor", "seed"])
+        w.writeheader()
+        w.writerow({"ligand_id": "SOR00005", "receptor": "craf", "seed": 42})
+
+    # พังไปแค่ครั้งเดียว ถ้ายอมให้ลองได้ 2 ครั้งก็ยังเก็บไว้
+    info = filtered_worklist(wl, d, tmp_path / "o1.csv", max_attempts=2)
+    assert info["remaining"] == 1
+    # แต่ถ้าตัดตั้งแต่พังครั้งแรก ต้องถูกตัดออก
+    info = filtered_worklist(wl, d, tmp_path / "o2.csv", max_attempts=1)
+    assert info["remaining"] == 0
