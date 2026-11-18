@@ -1,3 +1,3 @@
-step9a (2026-11-18)
-281 tests
-add: src/merge_db.py — merge SQLite results across machines
+step9b (2026-11-18)
+292 tests
+add: src/surrogate.py — RF surrogate + split-conformal delta (ข้อ 6)

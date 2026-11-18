@@ -39,6 +39,7 @@ STEPS: list[tuple[str, str, str]] = [
     ("enqueue",    "src.worker",    "ตอนที่ 5 — สร้างคิวงาน docking"),
     ("dock",       "src.worker",    "ตอนที่ 5 — เริ่ม docking (รองรับ --shard N --of M)"),
     ("status",     "src.worker",    "ตอนที่ 5 — ดูความคืบหน้าของคิวงาน"),
+    ("surrogate",  "src.surrogate", "ตอนที่ 6 — เทรนโมเดลทำนายคะแนน แล้วทำนายทั้งไลบรารี"),
     ("merge",      "src.merge_results", "รวมไฟล์ results.csv ของสคริปต์รุ่นเก่า (legacy/dock_runner.py)"),
     ("merge-db",   "src.merge_db",  "รวมฐานข้อมูล .sqlite จากหลายเครื่อง — ใช้กับผลของ dock --shard"),
     ("complexity", "src.rank",      "ตอนที่ 8 — วัดเวลา Pareto front สองเวอร์ชัน"),
@@ -198,6 +199,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
 
     if command == "complexity":
         from .rank import main as m
+        return m(list(rest))
+
+    if command == "surrogate":
+        from .surrogate import main as m
         return m(list(rest))
 
     if command == "merge":
