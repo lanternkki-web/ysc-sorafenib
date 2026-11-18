@@ -1,3 +1,1 @@
-step9d (2026-11-18)
-309 tests
-add: failure diagnosis + worklist rebuilder (skip permanently-failing jobs)
+step10 (2026-11-18) · 341 tests · reference-set

@@ -16,6 +16,7 @@ cli.py — ประตูเดียวที่เรียกทุกขั
     python -m src.cli generate --mode import --csv ligands/library_filtered.csv
     python -m src.cli select
     python -m src.cli etl-chembl
+    python -m src.cli reference-set      # ชุดอ้างอิงสำหรับทำ percentile
     python -m src.cli benchmark            # วัดว่าเครื่องนี้ควรรันกี่ process
     python -m src.cli enqueue              # สร้างคิวงาน docking
     python -m src.cli dock --shard 0 --of 2
@@ -35,6 +36,8 @@ STEPS: list[tuple[str, str, str]] = [
     ("generate",   "src.generate",  "ตอนที่ 1 — สร้างไลบรารีด้วย CReM หรือนำเข้าของเดิม"),
     ("select",     "src.select",    "ตอนที่ 3 — แบ่ง ground truth / seed set / ที่เหลือ"),
     ("etl-chembl", "src.etl_chembl", "ตอนที่ 4 — ดึงและคัดกรอง IC50 จาก ChEMBL"),
+    ("reference-set", "src.reference_set",
+     "ตอนที่ 4 — เลือกชุดสารอ้างอิงแล้วสร้าง worklist สำหรับ dock"),
     ("benchmark",  "src.benchmark", "ตอนที่ 5 — วัดว่าเครื่องนี้ควรรัน docking กี่ process"),
     ("enqueue",    "src.worker",    "ตอนที่ 5 — สร้างคิวงาน docking"),
     ("dock",       "src.worker",    "ตอนที่ 5 — เริ่ม docking (รองรับ --shard N --of M)"),
@@ -149,7 +152,7 @@ def run_doctor(argv: Sequence[str]) -> int:
 def build_parser() -> argparse.ArgumentParser:
     lines = ["ขั้นตอนทั้งหมดของ pipeline เรียงตามลำดับที่ต้องทำ:", ""]
     for name, _module, desc in STEPS:
-        lines.append("  {:<12} {}".format(name, desc))
+        lines.append("  {:<14} {}".format(name, desc))
     lines += [
         "",
         "ดูตัวเลือกของแต่ละขั้นตอน:  python -m src.cli <ขั้นตอน> --help",
@@ -192,6 +195,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
 
     if command == "etl-chembl":
         from .etl_chembl import main as m
+        return m(list(rest))
+
+    if command == "reference-set":
+        from .reference_set import main as m
         return m(list(rest))
 
     if command == "benchmark":

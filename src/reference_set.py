@@ -1,0 +1,558 @@
+# -*- coding: utf-8 -*-
+"""
+reference_set.py — เตรียมชุดสารอ้างอิงจาก ChEMBL ให้พร้อม dock
+
+ทำไมต้องมีไฟล์นี้
+---------------------------------------------------------------------------
+คะแนน Vina ดิบ (kcal/mol) เทียบข้ามเป้าหมายไม่ได้ เพราะ C-RAF กับ VEGFR2
+มีขนาดโพรงและลักษณะกรดอ่างต่างกัน คะแนน -10 ที่ VEGFR2 จึงไม่ได้ "ดีเท่า"
+คะแนน -10 ที่ C-RAF
+
+วิธีแก้ตามข้อเสนอ: แปลงคะแนนดิบเป็น **เปอร์เซ็นไทล์เทียบกับสารที่รู้ฤทธิ์จริง**
+ของเป้าหมายนั้น ๆ แล้วจึงนำเปอร์เซ็นไทล์สองค่ามารวมเป็น RSPI และหา Pareto front
+
+ผลที่ตามมา: ถ้าไม่มีชุดสารอ้างอิงที่ dock แล้ว **ตอนที่ 3 ทั้งตอนทำไม่ได้เลย**
+(percentile -> RSPI -> Pareto -> ranking -> baselines -> evaluate)
+ไฟล์นี้คือตัวเชื่อมจากตาราง IC50 ของ ChEMBL ไปเป็น worklist ที่ dock ได้
+
+🔴 ประเด็นความถูกต้องที่สำคัญที่สุดของไฟล์นี้
+---------------------------------------------------------------------------
+สารอ้างอิงต้องผ่าน **กระบวนการปรับมาตรฐานชุดเดียวกับไลบรารี** เป๊ะ
+(keep largest fragment -> uncharge -> canonical tautomer ที่ pH 7.4)
+
+ถ้าไลบรารีถูกปรับมาตรฐานแบบหนึ่งแต่สารอ้างอิงอีกแบบหนึ่ง เปอร์เซ็นไทล์ที่ได้
+จะมีอคติที่มองไม่เห็น เช่นถ้าสารอ้างอิงยังติดเกลืออยู่ โมเลกุลจะใหญ่กว่าจริง
+คะแนน Vina จะดูดีกว่าจริง (Vina ให้คะแนนโมเลกุลใหญ่ดีกว่าโดยธรรมชาติ)
+เพดานเปอร์เซ็นไทล์จึงสูงเกินจริง และอนุพันธ์ของเราจะดูแย่กว่าที่ควรทั้งชุด
+— เป็นความผิดพลาดที่ไม่มีอะไรในผลลัพธ์ฟ้องให้เห็น จึงต้องกันไว้ที่นี่
+
+🔴 สิ่งที่ตั้งใจ *ไม่* ทำ
+---------------------------------------------------------------------------
+**ไม่คัดกรอง Lipinski / PAINS / Brenk กับสารอ้างอิง**
+
+สารอ้างอิงมีหน้าที่นิยาม "สเกลของฤทธิ์ที่เกิดขึ้นจริง" ไม่ใช่เป็นสารที่เราจะพัฒนา
+ถ้าตัดสารที่ผิดกฎ Lipinski ออก เราจะตัดสารฤทธิ์แรงจริงหลายตัวทิ้ง
+(ซอราเฟนิบเองก็ผิด 1 ข้อ) การกระจายจะแคบลงและเปอร์เซ็นไทล์จะเพี้ยน
+คุณสมบัติยังคำนวณและบันทึกไว้ครบ แต่ไม่ใช้ตัดออก — หลักเดียวกับ QED/SA/Tanimoto
+
+เรื่อง protonation state
+---------------------------------------------------------------------------
+ไลบรารี 3,322 ตัวที่ dock ไปแล้ว ใช้ **SMILES มาตรฐานหนึ่งรูปต่อโมเลกุล**
+(ไฟล์ library_filtered.csv มีหนึ่งแถวต่อโมเลกุล) ไม่ได้แตกเป็นหลาย state
+ไฟล์นี้จึงทำแบบเดียวกันเพื่อให้เทียบกันได้ — ความสม่ำเสมอสำคัญกว่าความสมบูรณ์
+ในจุดนี้ เพราะเปอร์เซ็นไทล์คือการเทียบสองชุดนี้เข้าหากันโดยตรง
+(ตาราง structures ในฐานข้อมูลยังเก็บทุก state ไว้ตามสเปก ไม่ได้หายไป)
+
+ใช้งาน
+---------------------------------------------------------------------------
+    python -m src.cli reference-set --craf data/chembl/RAF1_ic50.csv \
+                                    --vegfr2 data/chembl/KDR_ic50.csv
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import re
+import statistics
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from .db import load_config
+from .etl_chembl import stratified_reference_set
+from .funnel import Funnel
+from .standardize import StandardizationError, standardize_smiles
+
+# คอลัมน์ที่ chembl_fetch.py เขียนออกมา (ดู legacy/chembl_fetch.py :: collapse)
+#   inchikey, pAct, pAct_min, pAct_max, n_assays, smiles, scaffold, mol_id,
+#   mutant_flag, pAct_spread
+REQUIRED_COLUMNS = ("smiles", "pAct")
+
+# ชื่อ ligand_id ของสารอ้างอิงต้องไม่ชนกับไลบรารี (SOR00001 ...)
+# ใช้รหัส ChEMBL ตรง ๆ เพื่อให้ตามรอยกลับไปหาแหล่งข้อมูลได้ทันที
+LIBRARY_PREFIX = "SOR"
+FALLBACK_PREFIX = "REF"
+
+# อักขระที่ปลอดภัยสำหรับใช้เป็นชื่อไฟล์บน Windows
+_SAFE_ID = re.compile(r"[^A-Za-z0-9_.-]")
+
+
+class ReferenceSetError(ValueError):
+    """เตรียมชุดอ้างอิงไม่ได้ พร้อมเหตุผลที่อ่านเข้าใจได้"""
+
+
+@dataclass
+class TargetReference:
+    """ชุดสารอ้างอิงของเป้าหมายหนึ่งตัว"""
+    target: str                       # 'CRAF' / 'VEGFR2'
+    receptor: str                     # คีย์ใน config.receptors
+    compounds: list[dict[str, Any]] = field(default_factory=list)
+    funnel: Funnel | None = None
+    dropped: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def n(self) -> int:
+        return len(self.compounds)
+
+    def pact_range(self) -> tuple[float, float]:
+        if not self.compounds:
+            return (float("nan"), float("nan"))
+        vals = [c["pAct"] for c in self.compounds]
+        return (min(vals), max(vals))
+
+
+# ===========================================================================
+# อ่านตาราง IC50
+# ===========================================================================
+
+def read_chembl_table(path: str | Path) -> list[dict[str, Any]]:
+    """
+    อ่าน {gene}_ic50.csv ที่ legacy/chembl_fetch.py เขียนไว้
+
+    ตรวจคอลัมน์ที่จำเป็นทันทีและบอกชื่อคอลัมน์ที่มีอยู่จริงถ้าขาด
+    เพราะข้อความ KeyError เปล่า ๆ ไม่ช่วยให้รู้ว่าไฟล์ผิดรูปแบบตรงไหน
+    """
+    p = Path(path)
+    if not p.exists():
+        raise ReferenceSetError(
+            "ไม่พบไฟล์ {}\n"
+            "  ไฟล์นี้สร้างจาก: python legacy/chembl_fetch.py --outdir data/chembl"
+            .format(p))
+
+    # utf-8-sig เผื่อไฟล์ถูกเปิดแก้ด้วย Excel แล้วบันทึกกลับมาพร้อม BOM
+    with open(p, newline="", encoding="utf-8-sig") as fh:
+        rows = list(csv.DictReader(fh))
+
+    if not rows:
+        raise ReferenceSetError("ไฟล์ {} ว่าง ไม่มีข้อมูลสักแถว".format(p))
+
+    missing = [c for c in REQUIRED_COLUMNS if c not in rows[0]]
+    if missing:
+        raise ReferenceSetError(
+            "ไฟล์ {} ขาดคอลัมน์ {}\n  คอลัมน์ที่มีอยู่: {}"
+            .format(p, ", ".join(missing), ", ".join(rows[0].keys())))
+
+    out: list[dict[str, Any]] = []
+    for i, r in enumerate(rows):
+        smi = (r.get("smiles") or "").strip()
+        raw_pact = (r.get("pAct") or "").strip()
+        if not smi or not raw_pact:
+            continue
+        try:
+            pact = float(raw_pact)
+        except ValueError:
+            continue
+        out.append({
+            "row": i,
+            "smiles": smi,
+            "pAct": pact,
+            "mol_id": (r.get("mol_id") or "").strip(),
+            "source_inchikey": (r.get("inchikey") or "").strip(),
+            "scaffold": (r.get("scaffold") or "").strip(),
+            "n_assays": r.get("n_assays", ""),
+            "pAct_spread": r.get("pAct_spread", ""),
+        })
+    return out
+
+
+# ===========================================================================
+# ปรับมาตรฐาน — ชุดเดียวกับไลบรารีเป๊ะ
+# ===========================================================================
+
+def standardize_rows(
+    rows: Sequence[Mapping[str, Any]], config: Mapping[str, Any]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """
+    ปรับมาตรฐานทุกแถวด้วย config ชุดเดียวกับที่ใช้กับไลบรารี
+
+    คืน (ที่ผ่าน, ที่ตกพร้อมเหตุผล) — ไม่เงียบ ๆ ทิ้ง เพราะจำนวนที่ตก
+    เป็นตัวเลขที่ต้องรายงานในตารางการสูญเสีย (attrition table)
+    """
+    kept: list[dict[str, Any]] = []
+    dropped: list[dict[str, Any]] = []
+    for r in rows:
+        try:
+            std = standardize_smiles(r["smiles"], config)
+        except StandardizationError as exc:
+            dropped.append({**r, "reason": str(exc)})
+            continue
+        kept.append({
+            **r,
+            "input_smiles": r["smiles"],
+            "smiles": std.smiles,
+            "inchikey": std.inchikey,
+            "net_charge": std.net_charge,
+            "n_heavy_atoms": std.n_heavy_atoms,
+            "formula": std.formula,
+            "standardize_changes": "|".join(std.changes),
+        })
+    return kept, dropped
+
+
+def collapse_by_inchikey(
+    rows: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """
+    รวมแถวที่ปรับมาตรฐานแล้วได้โมเลกุลเดียวกัน
+
+    เกิดขึ้นจริงกับเกลือ: CHEMBL-A เป็นเกลือโซเดียม CHEMBL-B เป็นกรดอิสระ
+    ของสารตัวเดียวกัน ChEMBL แยกเป็นสองรหัส แต่หลังตัดเกลือแล้วเหลือโมเลกุลเดียว
+    ถ้าไม่รวม สารตัวนั้นจะถูกนับสองครั้งในชุดอ้างอิง ทำให้มันถ่วงสเกล
+    เปอร์เซ็นไทล์มากกว่าสารอื่นโดยไม่มีเหตุผล
+
+    ใช้ median ของ pAct (ไม่ใช่ค่าเฉลี่ย) ตามหลักเดียวกับที่รวมข้าม assay
+    """
+    groups: dict[str, list[Mapping[str, Any]]] = {}
+    for r in rows:
+        groups.setdefault(r["inchikey"], []).append(r)
+
+    out: list[dict[str, Any]] = []
+    for key, members in groups.items():
+        first = dict(members[0])
+        pacts = [m["pAct"] for m in members]
+        first["pAct"] = statistics.median(pacts)
+        first["n_chembl_entries"] = len(members)
+        if len(members) > 1:
+            ids = sorted({m["mol_id"] for m in members if m["mol_id"]})
+            first["merged_mol_ids"] = "|".join(ids)
+        else:
+            first["merged_mol_ids"] = ""
+        out.append(first)
+
+    # เรียงตาม inchikey เพื่อให้ลำดับคงที่ทุกครั้งที่รัน ไม่ขึ้นกับ dict ordering
+    out.sort(key=lambda r: r["inchikey"])
+    return out
+
+
+# ===========================================================================
+# ตั้งชื่อ ligand_id
+# ===========================================================================
+
+def safe_ligand_id(raw: str) -> str:
+    """ทำให้ใช้เป็นชื่อไฟล์ได้บน Windows โดยไม่เปลี่ยนความหมาย"""
+    return _SAFE_ID.sub("_", raw.strip())
+
+
+def assign_ligand_ids(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """
+    ตั้ง ligand_id จากรหัส ChEMBL เพื่อให้ตามรอยกลับไปหาแหล่งข้อมูลได้ทันที
+
+    🔴 ต้องไม่ชนกับ ligand_id ของไลบรารี (SOR00001 ...) เพราะทั้งสองชุด
+    จะอยู่ในโฟลเดอร์ pdbqt และตาราง results เดียวกัน ถ้าชนกันไฟล์จะถูกเขียนทับ
+    และคะแนนของสารอ้างอิงจะกลายเป็นคะแนนของอนุพันธ์โดยไม่มีใครรู้
+    รหัส ChEMBL ขึ้นต้นด้วย CHEMBL จึงไม่ชนกับ SOR โดยธรรมชาติ
+    แต่ก็ยังตรวจไว้ เพราะข้อมูลนำเข้าอาจมาจากแหล่งอื่นในอนาคต
+    """
+    out: list[dict[str, Any]] = []
+    used: set[str] = set()
+    for i, r in enumerate(rows):
+        base = safe_ligand_id(r.get("mol_id") or "")
+        if not base:
+            base = "{}{:05d}".format(FALLBACK_PREFIX, i + 1)
+        if base.upper().startswith(LIBRARY_PREFIX):
+            raise ReferenceSetError(
+                "ligand_id '{}' ชนกับรูปแบบของไลบรารี ({}xxxxx) "
+                "ถ้าใช้ต่อไฟล์ pdbqt จะถูกเขียนทับ".format(base, LIBRARY_PREFIX))
+        lig_id = base
+        n = 2
+        while lig_id in used:                 # กันซ้ำแบบคงที่ ไม่สุ่ม
+            lig_id = "{}_{}".format(base, n)
+            n += 1
+        used.add(lig_id)
+        out.append({**r, "ligand_id": lig_id})
+    return out
+
+
+# ===========================================================================
+# เลือกชุดอ้างอิงแบบแบ่งชั้น
+# ===========================================================================
+
+def select_reference(
+    rows: Sequence[Mapping[str, Any]],
+    target_size: int,
+    n_strata: int,
+    seed: int,
+) -> list[dict[str, Any]]:
+    """
+    เลือกสารอ้างอิงโดยแบ่งชั้นตามช่วงฤทธิ์ (ใช้ฟังก์ชันเดียวกับ etl_chembl)
+
+    stratified_reference_set ต้องการคีย์ชื่อ 'pIC50' แต่ไฟล์ของ chembl_fetch
+    ใช้ชื่อ 'pAct' (เพราะรองรับทั้ง IC50 และ Ki) จึงเติมคีย์ให้ตรงกันก่อนเรียก
+    """
+    prepared = [{**r, "pIC50": r["pAct"]} for r in rows]
+    idx = stratified_reference_set(prepared, target_size, n_strata, seed)
+    return [dict(rows[i]) for i in idx]
+
+
+def build_target_reference(
+    path: str | Path,
+    target: str,
+    receptor: str,
+    config: Mapping[str, Any],
+    target_size: int,
+    n_strata: int,
+    seed: int,
+) -> TargetReference:
+    """ไล่ทุกชั้นของเป้าหมายหนึ่งตัว พร้อมบันทึก funnel ทุกชั้น"""
+    raw = read_chembl_table(path)
+    f = Funnel("reference_{}".format(target.lower()))
+
+    kept, dropped = standardize_rows(raw, config)
+    f.record("read_chembl", n_in=len(raw), n_out=len(raw),
+             description="อ่านจาก {}".format(Path(path).name))
+    f.record("standardize", n_in=len(raw), n_out=len(kept),
+             description="ชุดเดียวกับไลบรารี (pH 7.4, uncharge, canonical tautomer)",
+             reason="ปรับมาตรฐานไม่ผ่าน")
+
+    collapsed = collapse_by_inchikey(kept)
+    f.record("dedupe_inchikey", n_in=len(kept), n_out=len(collapsed),
+             description="รวมเกลือ/รูปประจุต่างกันของสารเดียวกัน",
+             reason="โมเลกุลซ้ำหลังปรับมาตรฐาน")
+
+    with_ids = assign_ligand_ids(collapsed)
+    picked = select_reference(with_ids, target_size, n_strata, seed)
+    f.record("stratified_sample", n_in=len(with_ids), n_out=len(picked),
+             description="แบ่ง {} ชั้นตามช่วง pAct (seed={})".format(n_strata, seed),
+             reason="ไม่ถูกเลือกในโควตา")
+    f.validate()
+
+    for r in picked:
+        r["target"] = target
+        r["receptor"] = receptor
+    return TargetReference(target=target, receptor=receptor,
+                           compounds=picked, funnel=f, dropped=dropped)
+
+
+# ===========================================================================
+# เขียนไฟล์ที่สคริปต์เดิมรับได้
+# ===========================================================================
+
+LIGAND_FIELDS = [
+    "ligand_id", "smiles", "target", "receptor", "pAct", "mol_id",
+    "inchikey", "scaffold", "n_assays", "pAct_spread", "n_chembl_entries",
+    "merged_mol_ids", "net_charge", "n_heavy_atoms", "formula",
+    "input_smiles", "standardize_changes",
+]
+
+WORKLIST_FIELDS = ["ligand_id", "ligand_pdbqt", "receptor", "seed"]
+
+
+def write_ligand_csv(
+    rows: Sequence[Mapping[str, Any]], path: str | Path
+) -> Path:
+    """
+    เขียนไฟล์ที่ legacy/prepare_ligands.py รับได้
+
+    สคริปต์นั้นต้องการคอลัมน์ ligand_id และ smiles เท่านั้น (ใช้ DictReader)
+    คอลัมน์อื่นติดไปด้วยได้และมีประโยชน์ เพราะเก็บ pAct ไว้ในไฟล์เดียวกับ
+    SMILES ที่ dock จริง ทำให้ตอนคำนวณเปอร์เซ็นไทล์ไม่ต้องไปตามหาแหล่งอ้างอิงอีก
+    """
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    # utf-8-sig เพื่อให้ Excel บน Windows ภาษาไทยอ่านไม่เพี้ยน
+    with open(p, "w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.DictWriter(fh, fieldnames=LIGAND_FIELDS, extrasaction="ignore")
+        w.writeheader()
+        for r in rows:
+            w.writerow({k: r.get(k, "") for k in LIGAND_FIELDS})
+    return p
+
+
+def write_worklist(
+    rows: Sequence[Mapping[str, Any]],
+    path: str | Path,
+    pdbqt_dir: str,
+    seed: int,
+) -> Path:
+    """
+    เขียน worklist ที่ legacy/dock_runner.py รับได้
+
+    คอลัมน์ที่สคริปต์นั้นต้องการ: ligand_id, ligand_pdbqt, receptor (+ seed)
+
+    ใช้ / เป็นตัวคั่น path แม้บน Windows เพราะ pathlib รับได้ทั้งสองแบบ
+    และทำให้ไฟล์ worklist เหมือนกันทุกเครื่อง -> เทียบกันได้ตรง ๆ
+    """
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    base = pdbqt_dir.rstrip("/\\").replace("\\", "/")
+    with open(p, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=WORKLIST_FIELDS)
+        w.writeheader()
+        for r in rows:
+            w.writerow({
+                "ligand_id": r["ligand_id"],
+                "ligand_pdbqt": "{}/{}.pdbqt".format(base, r["ligand_id"]),
+                "receptor": r["receptor"],
+                "seed": seed,
+            })
+    return p
+
+
+def shared_compounds(
+    a: Sequence[Mapping[str, Any]], b: Sequence[Mapping[str, Any]]
+) -> list[str]:
+    """
+    InChIKey ที่อยู่ในชุดอ้างอิงของทั้งสองเป้าหมาย
+
+    สารกลุ่มนี้มีค่าเป็นพิเศษ เพราะมีฤทธิ์วัดจริงทั้งสองเป้าหมาย
+    ใช้ทดสอบสมมติฐานได้โดยตรงว่า RSPI ที่เราคำนวณสัมพันธ์กับ
+    ผลต่าง IC50 ที่วัดจริงหรือไม่ (ข้อ 10: Spearman RSPI vs ChEMBL ΔIC50)
+    """
+    keys_b = {r["inchikey"] for r in b}
+    return sorted({r["inchikey"] for r in a} & keys_b)
+
+
+# ===========================================================================
+# CLI
+# ===========================================================================
+
+def format_summary(
+    refs: Sequence[TargetReference], shared: Sequence[str], n_jobs: int
+) -> str:
+    lines = ["=" * 70, "ชุดสารอ้างอิงสำหรับแปลงคะแนนเป็นเปอร์เซ็นไทล์", "=" * 70]
+    for ref in refs:
+        lo, hi = ref.pact_range()
+        lines.append("")
+        lines.append("{} (receptor: {})".format(ref.target, ref.receptor))
+        lines.append("  จำนวนที่เลือก : {:,} สาร".format(ref.n))
+        lines.append("  ช่วง pAct     : {:.2f} ถึง {:.2f}".format(lo, hi))
+        lines.append("                  (= IC50 {:.1f} nM ถึง {:.3f} nM)".format(
+            10 ** (9 - lo), 10 ** (9 - hi)))
+        if ref.dropped:
+            lines.append("  ปรับมาตรฐานไม่ผ่าน: {} สาร".format(len(ref.dropped)))
+        if ref.funnel is not None:
+            lines.append("")
+            lines.append(ref.funnel.summary_text())
+    lines += [
+        "",
+        "-" * 70,
+        "สารที่มีข้อมูลทั้งสองเป้าหมาย: {:,} ตัว".format(len(shared)),
+        "  กลุ่มนี้ใช้ทดสอบสมมติฐานโดยตรง (Spearman RSPI vs ΔIC50 ที่วัดจริง)",
+        "",
+        "งาน docking ที่ต้องรันทั้งหมด: {:,} งาน".format(n_jobs),
+        "=" * 70,
+    ]
+    return "\n".join(lines)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        prog="python -m src.cli reference-set",
+        description="เตรียมชุดสารอ้างอิงจาก ChEMBL ให้พร้อม dock",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "ลำดับการใช้งาน:\n"
+            "  1) python -m src.cli reference-set\n"
+            "  2) python legacy/prepare_ligands.py --in data/processed/"
+            "reference_ligands.csv --outdir ligands/pdbqt_ref\n"
+            "  3) python legacy/dock_runner.py --config config.yaml "
+            "--worklist worklists/reference_craf.csv --out results/ref_craf\n"
+        ),
+    )
+    ap.add_argument("--config", default="config/config.yaml")
+    ap.add_argument("--craf", default="data/chembl/RAF1_ic50.csv",
+                    help="ตาราง IC50 ของ C-RAF (RAF1)")
+    ap.add_argument("--vegfr2", default="data/chembl/KDR_ic50.csv",
+                    help="ตาราง IC50 ของ VEGFR2 (KDR)")
+    ap.add_argument("--out-dir", default="data/processed")
+    ap.add_argument("--worklist-dir", default="worklists")
+    ap.add_argument("--pdbqt-dir", default="ligands/pdbqt_ref",
+                    help="โฟลเดอร์ที่ prepare_ligands.py จะเขียน pdbqt ลงไป")
+    ap.add_argument("--size", type=int, default=None,
+                    help="จำนวนสารอ้างอิงต่อเป้าหมาย (ค่าเริ่มต้นจาก config)")
+    ap.add_argument("--strata", type=int, default=None)
+    ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--craf-receptor", default=None)
+    ap.add_argument("--vegfr2-receptor", default=None)
+    args = ap.parse_args(list(argv) if argv is not None else None)
+
+    cfg = load_config(args.config)
+
+    # ค่าทั้งสามอยู่ใน config อยู่แล้วที่ chembl.reference_set
+    # 🔴 ห้ามใส่ค่าเริ่มต้นเป็นตัวเลขในโค้ด เพราะถ้า config หายไปเงียบ ๆ
+    # แล้วโค้ดใช้ค่าสำรองของตัวเอง เราจะได้ชุดอ้างอิงคนละชุดกับที่รายงานไว้
+    # โดยไม่มีอะไรฟ้อง — ให้พังตรง ๆ ดีกว่า
+    try:
+        ref_cfg = cfg["chembl"]["reference_set"]
+        size = args.size or int(ref_cfg["target_size"])
+        strata = args.strata or int(ref_cfg["n_strata"])
+        seed = args.seed if args.seed is not None else int(
+            ref_cfg["random_seed"])
+    except KeyError as exc:
+        print("ผิดพลาด: config ขาดคีย์ chembl.reference_set.{}"
+              .format(str(exc).strip("'")), file=sys.stderr)
+        return 1
+
+    # หา receptor ชุดที่ 1 จาก config เพื่อไม่ต้องฝังชื่อไว้ในโค้ด
+    receptors = cfg.get("receptors", {}) or {}
+
+    def default_receptor(target: str, explicit: str | None) -> str:
+        if explicit:
+            return explicit
+        for key, rec in receptors.items():
+            if rec.get("target") == target and int(rec.get("set", 0)) == 1:
+                return key
+        raise ReferenceSetError(
+            "หา receptor ชุดที่ 1 ของ {} ใน config ไม่ได้ "
+            "ระบุด้วย --{}-receptor".format(target, target.lower()))
+
+    try:
+        craf_rec = default_receptor("CRAF", args.craf_receptor)
+        vegfr2_rec = default_receptor("VEGFR2", args.vegfr2_receptor)
+
+        craf = build_target_reference(args.craf, "CRAF", craf_rec,
+                                      cfg, size, strata, seed)
+        vegfr2 = build_target_reference(args.vegfr2, "VEGFR2", vegfr2_rec,
+                                        cfg, size, strata, seed)
+    except ReferenceSetError as exc:
+        print("ผิดพลาด: {}".format(exc), file=sys.stderr)
+        return 1
+
+    out_dir = Path(args.out_dir)
+    wl_dir = Path(args.worklist_dir)
+
+    # ลิแกนด์ที่ต้องเตรียม pdbqt = สองชุดรวมกันแบบไม่ซ้ำ
+    # สารที่อยู่ทั้งสองชุดเตรียมไฟล์เดียว แล้ว dock สองเป้าหมาย
+    by_id: dict[str, dict[str, Any]] = {}
+    for ref in (craf, vegfr2):
+        for r in ref.compounds:
+            by_id.setdefault(r["ligand_id"], r)
+    ligands = [by_id[k] for k in sorted(by_id)]
+
+    write_ligand_csv(ligands, out_dir / "reference_ligands.csv")
+    write_worklist(craf.compounds, wl_dir / "reference_craf.csv",
+                   args.pdbqt_dir, seed)
+    write_worklist(vegfr2.compounds, wl_dir / "reference_vegfr2.csv",
+                   args.pdbqt_dir, seed)
+    for ref in (craf, vegfr2):
+        if ref.funnel is not None:
+            ref.funnel.write_csv(
+                out_dir / "funnel_reference_{}.csv".format(ref.target.lower()))
+
+    shared = shared_compounds(craf.compounds, vegfr2.compounds)
+    if shared:
+        with open(out_dir / "reference_shared.csv", "w", newline="",
+                  encoding="utf-8-sig") as fh:
+            w = csv.writer(fh)
+            w.writerow(["inchikey"])
+            w.writerows([[k] for k in shared])
+
+    n_jobs = craf.n + vegfr2.n
+    print(format_summary([craf, vegfr2], shared, n_jobs))
+    print()
+    print("ไฟล์ที่เขียน")
+    print("  {}  ({:,} ลิแกนด์ที่ต้องเตรียม pdbqt)".format(
+        out_dir / "reference_ligands.csv", len(ligands)))
+    print("  {}  ({:,} งาน)".format(wl_dir / "reference_craf.csv", craf.n))
+    print("  {}  ({:,} งาน)".format(wl_dir / "reference_vegfr2.csv", vegfr2.n))
+    print("  {}".format(out_dir / "funnel_reference_craf.csv"))
+    print("  {}".format(out_dir / "funnel_reference_vegfr2.csv"))
+    if shared:
+        print("  {}".format(out_dir / "reference_shared.csv"))
+    return 0
+
+
+if __name__ == "__main__":                                 # pragma: no cover
+    sys.exit(main())
