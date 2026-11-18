@@ -65,10 +65,35 @@ from .etl_chembl import stratified_reference_set
 from .funnel import Funnel
 from .standardize import StandardizationError, standardize_smiles
 
-# คอลัมน์ที่ chembl_fetch.py เขียนออกมา (ดู legacy/chembl_fetch.py :: collapse)
-#   inchikey, pAct, pAct_min, pAct_max, n_assays, smiles, scaffold, mol_id,
-#   mutant_flag, pAct_spread
+# 🔴 มีสองโมดูลที่ผลิตตาราง IC50 และทั้งสองใช้ชื่อคอลัมน์คนละชุด
+#
+#   legacy/chembl_fetch.py  ->  smiles, pAct,  mol_id,              scaffold
+#   src/etl_chembl.py       ->  canonical_smiles, pIC50,
+#                               molecule_chembl_id, murcko_scaffold
+#
+# ทั้งสองไฟล์ชื่อ {gene}_ic50.csv เหมือนกัน แต่ข้างในไม่เหมือนกัน
+# ถ้ารับแค่ชุดเดียว ผู้ใช้จะเจอ error ตอนรันจริงโดยไม่รู้ว่าทำไม
+# ทั้งที่ไฟล์ "ถูกต้อง" ในสายตาเขา -> รับทั้งสองชุดและบอกว่าเจอแบบไหน
+#
+# src/etl_chembl.py เป็นโมดูลตามสเปก (คัด wild-type จากฟิลด์ variant_sequence
+# ไม่ใช่เดาจากข้อความ) จึงควรใช้ตัวนั้นเป็นหลัก แต่ของเดิมก็ยังต้องอ่านได้
+# เพราะอาจมีไฟล์ที่ดึงไว้แล้วก่อนหน้านี้
+COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
+    "smiles":   ("smiles", "canonical_smiles"),
+    "pAct":     ("pAct", "pIC50", "pchembl_value"),
+    "mol_id":   ("mol_id", "molecule_chembl_id"),
+    "scaffold": ("scaffold", "murcko_scaffold"),
+    "inchikey": ("inchikey",),
+    "n_assays": ("n_assays",),
+    "spread":   ("pAct_spread", "pIC50_spread"),
+}
+
+# คอลัมน์ที่ขาดไม่ได้ — ไม่มีแล้วทำอะไรต่อไม่ได้เลย
 REQUIRED_COLUMNS = ("smiles", "pAct")
+
+# โฟลเดอร์ที่จะไปหาไฟล์ให้อัตโนมัติ เรียงตามลำดับความน่าเชื่อถือ
+# (ผลจากโมดูลตามสเปกมาก่อนผลจากสคริปต์เดิม)
+DEFAULT_SEARCH_DIRS = ("data/processed/chembl", "data/chembl")
 
 # ชื่อ ligand_id ของสารอ้างอิงต้องไม่ชนกับไลบรารี (SOR00001 ...)
 # ใช้รหัส ChEMBL ตรง ๆ เพื่อให้ตามรอยกลับไปหาแหล่งข้อมูลได้ทันที
@@ -107,6 +132,62 @@ class TargetReference:
 # อ่านตาราง IC50
 # ===========================================================================
 
+def resolve_columns(header: Sequence[str]) -> dict[str, str]:
+    """
+    จับคู่ชื่อคอลัมน์ในไฟล์กับชื่อที่โค้ดนี้ใช้
+
+    คืน {ชื่อที่โค้ดใช้: ชื่อจริงในไฟล์} เฉพาะคอลัมน์ที่หาเจอ
+    คอลัมน์ที่ขาดไม่ได้แล้วไม่เจอ -> โยน ReferenceSetError พร้อมบอกว่า
+    ไฟล์มีคอลัมน์อะไรบ้าง เพราะข้อความที่บอกแค่ "ขาดคอลัมน์ smiles"
+    ไม่ช่วยให้รู้ว่าไฟล์นี้เป็นผลจากโมดูลไหน
+    """
+    present = {h.strip(): h for h in header}
+    resolved: dict[str, str] = {}
+    for canonical, candidates in COLUMN_ALIASES.items():
+        for c in candidates:
+            if c in present:
+                resolved[canonical] = present[c]
+                break
+
+    missing = [c for c in REQUIRED_COLUMNS if c not in resolved]
+    if missing:
+        wanted = {c: " หรือ ".join(COLUMN_ALIASES[c]) for c in missing}
+        raise ReferenceSetError(
+            "ไฟล์ขาดคอลัมน์ที่จำเป็น\n"
+            "  ต้องมี     : {}\n"
+            "  ไฟล์นี้มี  : {}\n"
+            "  ไฟล์นี้ควรเป็นผลจาก python -m src.cli etl-chembl"
+            .format("; ".join("{} ({})".format(k, v) for k, v in wanted.items()),
+                    ", ".join(header)))
+    return resolved
+
+
+def find_target_table(gene: str, explicit: str | None = None) -> Path:
+    """
+    หาไฟล์ {gene}_ic50.csv ให้อัตโนมัติ
+
+    มีสองที่ที่ไฟล์นี้เกิดขึ้นได้ (โมดูลตามสเปก กับสคริปต์เดิม) และผู้ใช้
+    ไม่ควรต้องจำว่าไฟล์ของตัวเองอยู่ที่ไหน ถ้าระบุ --craf มาเองก็ใช้ตามนั้น
+    """
+    if explicit:
+        p = Path(explicit)
+        if not p.exists():
+            raise ReferenceSetError("ไม่พบไฟล์ที่ระบุ: {}".format(p))
+        return p
+
+    tried = []
+    for d in DEFAULT_SEARCH_DIRS:
+        p = Path(d) / "{}_ic50.csv".format(gene)
+        tried.append(str(p))
+        if p.exists():
+            return p
+    raise ReferenceSetError(
+        "ไม่พบตาราง IC50 ของ {}\n"
+        "  หาแล้วที่: {}\n"
+        "  สร้างด้วย: python -m src.cli etl-chembl"
+        .format(gene, ", ".join(tried)))
+
+
 def read_chembl_table(path: str | Path) -> list[dict[str, Any]]:
     """
     อ่าน {gene}_ic50.csv ที่ legacy/chembl_fetch.py เขียนไว้
@@ -128,16 +209,19 @@ def read_chembl_table(path: str | Path) -> list[dict[str, Any]]:
     if not rows:
         raise ReferenceSetError("ไฟล์ {} ว่าง ไม่มีข้อมูลสักแถว".format(p))
 
-    missing = [c for c in REQUIRED_COLUMNS if c not in rows[0]]
-    if missing:
-        raise ReferenceSetError(
-            "ไฟล์ {} ขาดคอลัมน์ {}\n  คอลัมน์ที่มีอยู่: {}"
-            .format(p, ", ".join(missing), ", ".join(rows[0].keys())))
+    try:
+        cols = resolve_columns(list(rows[0].keys()))
+    except ReferenceSetError as exc:
+        raise ReferenceSetError("ไฟล์ {}\n{}".format(p, exc)) from None
+
+    def get(row: Mapping[str, Any], name: str) -> str:
+        key = cols.get(name)
+        return (row.get(key) or "").strip() if key else ""
 
     out: list[dict[str, Any]] = []
     for i, r in enumerate(rows):
-        smi = (r.get("smiles") or "").strip()
-        raw_pact = (r.get("pAct") or "").strip()
+        smi = get(r, "smiles")
+        raw_pact = get(r, "pAct")
         if not smi or not raw_pact:
             continue
         try:
@@ -148,11 +232,11 @@ def read_chembl_table(path: str | Path) -> list[dict[str, Any]]:
             "row": i,
             "smiles": smi,
             "pAct": pact,
-            "mol_id": (r.get("mol_id") or "").strip(),
-            "source_inchikey": (r.get("inchikey") or "").strip(),
-            "scaffold": (r.get("scaffold") or "").strip(),
-            "n_assays": r.get("n_assays", ""),
-            "pAct_spread": r.get("pAct_spread", ""),
+            "mol_id": get(r, "mol_id"),
+            "source_inchikey": get(r, "inchikey"),
+            "scaffold": get(r, "scaffold"),
+            "n_assays": get(r, "n_assays"),
+            "pAct_spread": get(r, "spread"),
         })
     return out
 
@@ -452,10 +536,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
     )
     ap.add_argument("--config", default="config/config.yaml")
-    ap.add_argument("--craf", default="data/chembl/RAF1_ic50.csv",
-                    help="ตาราง IC50 ของ C-RAF (RAF1)")
-    ap.add_argument("--vegfr2", default="data/chembl/KDR_ic50.csv",
-                    help="ตาราง IC50 ของ VEGFR2 (KDR)")
+    ap.add_argument("--craf", default=None,
+                    help="ตาราง IC50 ของ C-RAF (ไม่ระบุ = หา RAF1_ic50.csv ให้เอง)")
+    ap.add_argument("--vegfr2", default=None,
+                    help="ตาราง IC50 ของ VEGFR2 (ไม่ระบุ = หา KDR_ic50.csv ให้เอง)")
     ap.add_argument("--out-dir", default="data/processed")
     ap.add_argument("--worklist-dir", default="worklists")
     ap.add_argument("--pdbqt-dir", default="ligands/pdbqt_ref",
@@ -502,9 +586,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         craf_rec = default_receptor("CRAF", args.craf_receptor)
         vegfr2_rec = default_receptor("VEGFR2", args.vegfr2_receptor)
 
-        craf = build_target_reference(args.craf, "CRAF", craf_rec,
+        craf_path = find_target_table("RAF1", args.craf)
+        vegfr2_path = find_target_table("KDR", args.vegfr2)
+        print("ตาราง IC50 ที่ใช้")
+        print("  C-RAF  : {}".format(craf_path))
+        print("  VEGFR2 : {}\n".format(vegfr2_path))
+
+        craf = build_target_reference(craf_path, "CRAF", craf_rec,
                                       cfg, size, strata, seed)
-        vegfr2 = build_target_reference(args.vegfr2, "VEGFR2", vegfr2_rec,
+        vegfr2 = build_target_reference(vegfr2_path, "VEGFR2", vegfr2_rec,
                                         cfg, size, strata, seed)
     except ReferenceSetError as exc:
         print("ผิดพลาด: {}".format(exc), file=sys.stderr)

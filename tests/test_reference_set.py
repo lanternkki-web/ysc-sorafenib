@@ -428,3 +428,139 @@ def test_empty_reference_does_not_crash_range():
     from src.reference_set import TargetReference
     lo, hi = TargetReference("CRAF", "craf_model", []).pact_range()
     assert lo != lo and hi != hi            # nan != nan
+
+
+# ===========================================================================
+# 🔴 รองรับตาราง IC50 ทั้งสองรูปแบบ
+#
+# มีสองโมดูลที่ผลิต {gene}_ic50.csv และใช้ชื่อคอลัมน์คนละชุด:
+#   legacy/chembl_fetch.py  -> smiles,           pAct,  mol_id
+#   src/etl_chembl.py       -> canonical_smiles, pIC50, molecule_chembl_id
+# ชื่อไฟล์เหมือนกันเป๊ะ ผู้ใช้จึงแยกไม่ออกว่าไฟล์ของตัวเองเป็นแบบไหน
+# ถ้ารับแค่แบบเดียวจะพังตอนรันจริงโดยไม่มีเบาะแสว่าทำไม
+# ===========================================================================
+
+from src.reference_set import (          # noqa: E402
+    COLUMN_ALIASES,
+    find_target_table,
+    resolve_columns,
+)
+
+
+def test_accepts_legacy_chembl_fetch_columns():
+    cols = resolve_columns(["inchikey", "pAct", "smiles", "mol_id",
+                            "scaffold", "n_assays", "pAct_spread"])
+    assert cols["smiles"] == "smiles"
+    assert cols["pAct"] == "pAct"
+    assert cols["mol_id"] == "mol_id"
+
+
+def test_accepts_etl_chembl_columns():
+    """🔴 โมดูลตามสเปก (src/etl_chembl.py) ใช้ชื่อคอลัมน์ชุดนี้"""
+    cols = resolve_columns(["inchikey", "molecule_chembl_id",
+                            "canonical_smiles", "murcko_scaffold",
+                            "pIC50", "pIC50_spread", "n_assays"])
+    assert cols["smiles"] == "canonical_smiles"
+    assert cols["pAct"] == "pIC50"
+    assert cols["mol_id"] == "molecule_chembl_id"
+    assert cols["scaffold"] == "murcko_scaffold"
+    assert cols["spread"] == "pIC50_spread"
+
+
+def test_reads_etl_chembl_file_end_to_end(tmp_path):
+    """อ่านไฟล์รูปแบบ etl_chembl ได้จริง ไม่ใช่แค่จับคู่ชื่อคอลัมน์ได้"""
+    p = tmp_path / "RAF1_ic50.csv"
+    with open(p, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["inchikey", "molecule_chembl_id", "canonical_smiles",
+                    "murcko_scaffold", "pIC50", "pIC50_spread", "n_assays"])
+        w.writerow(["KEY1", "CHEMBL1336", SORAFENIB, "", "7.52", "0.3", "4"])
+        w.writerow(["KEY2", "CHEMBL941", IMATINIB, "", "6.10", "0.1", "2"])
+    rows = read_chembl_table(p)
+    assert len(rows) == 2
+    assert rows[0]["pAct"] == 7.52
+    assert rows[0]["mol_id"] == "CHEMBL1336"
+    assert rows[0]["smiles"] == SORAFENIB
+
+
+def test_both_formats_give_the_same_reference_set(tmp_path):
+    """
+    🔴 ไฟล์เดียวกันที่เขียนด้วยชื่อคอลัมน์สองชุด ต้องได้ชุดอ้างอิงเดียวกันเป๊ะ
+
+    ถ้าไม่เท่ากัน แปลว่าการจับคู่ชื่อคอลัมน์ทำให้ข้อมูลเพี้ยนไปบางส่วน
+    ซึ่งจะกลายเป็นว่าผลลัพธ์ขึ้นกับว่าใช้โมดูลไหนดึงข้อมูล
+    """
+    data = [(SORAFENIB, 7.5, "CHEMBL1"), (REGORAFENIB, 6.2, "CHEMBL2"),
+            (IMATINIB, 8.1, "CHEMBL3")]
+
+    legacy = tmp_path / "legacy.csv"
+    with open(legacy, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["smiles", "pAct", "mol_id"])
+        w.writerows([[s, a, m] for s, a, m in data])
+
+    spec = tmp_path / "spec.csv"
+    with open(spec, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["canonical_smiles", "pIC50", "molecule_chembl_id"])
+        w.writerows([[s, a, m] for s, a, m in data])
+
+    a = build_target_reference(legacy, "CRAF", "craf_model", CONFIG, 2, 2, 42)
+    b = build_target_reference(spec, "CRAF", "craf_model", CONFIG, 2, 2, 42)
+    assert [r["ligand_id"] for r in a.compounds] == \
+           [r["ligand_id"] for r in b.compounds]
+    assert [r["pAct"] for r in a.compounds] == [r["pAct"] for r in b.compounds]
+
+
+def test_error_names_the_command_that_creates_the_file(tmp_path):
+    p = tmp_path / "wrong.csv"
+    p.write_text("compound,activity\nX,1\n", encoding="utf-8")
+    with pytest.raises(ReferenceSetError) as exc:
+        read_chembl_table(p)
+    msg = str(exc.value)
+    assert "etl-chembl" in msg           # บอกวิธีสร้างไฟล์ที่ถูกต้อง
+    assert "compound" in msg             # บอกว่าไฟล์นี้มีอะไรอยู่
+
+
+def test_every_alias_group_has_at_least_one_name():
+    for canonical, names in COLUMN_ALIASES.items():
+        assert names, canonical
+        assert canonical in names or len(names) > 1
+
+
+# ===========================================================================
+# การหาไฟล์ให้อัตโนมัติ
+# ===========================================================================
+
+def test_finds_table_in_spec_module_directory(tmp_path, monkeypatch):
+    """ผลจากโมดูลตามสเปกต้องถูกเลือกก่อนผลจากสคริปต์เดิม"""
+    monkeypatch.chdir(tmp_path)
+    for d in ("data/processed/chembl", "data/chembl"):
+        Path(d).mkdir(parents=True)
+        (Path(d) / "RAF1_ic50.csv").write_text("x", encoding="utf-8")
+    assert find_target_table("RAF1") == Path("data/processed/chembl/RAF1_ic50.csv")
+
+
+def test_falls_back_to_legacy_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("data/chembl").mkdir(parents=True)
+    (Path("data/chembl") / "KDR_ic50.csv").write_text("x", encoding="utf-8")
+    assert find_target_table("KDR") == Path("data/chembl/KDR_ic50.csv")
+
+
+def test_explicit_path_wins(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("data/chembl").mkdir(parents=True)
+    (Path("data/chembl") / "RAF1_ic50.csv").write_text("x", encoding="utf-8")
+    mine = tmp_path / "ของฉัน.csv"
+    mine.write_text("x", encoding="utf-8")
+    assert find_target_table("RAF1", str(mine)) == mine
+
+
+def test_missing_table_lists_where_it_looked(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ReferenceSetError) as exc:
+        find_target_table("RAF1")
+    msg = str(exc.value)
+    assert "data/processed/chembl" in msg and "data/chembl" in msg
+    assert "etl-chembl" in msg
