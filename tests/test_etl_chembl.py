@@ -436,3 +436,141 @@ def test_structure_keys_handles_bad_smiles():
     assert structure_keys("ไม่ใช่ SMILES") == (None, None, None)
     canon, key, scaffold = structure_keys("c1ccccc1O")
     assert canon and key and scaffold is not None
+
+
+# ===========================================================================
+# 🔴 cache ต้องทนต่อการถูกขัดจังหวะ
+#
+# ข้อความที่โมดูลนี้พิมพ์ออกมาเองคือ "รันใหม่เมื่อไหร่ก็ไปต่อจากจุดที่ค้าง"
+# ซึ่งจะจริงก็ต่อเมื่อไฟล์ cache ที่เขียนค้างไว้ไม่ทำให้การรันครั้งถัดไปพัง
+#
+# เหตุที่เกิดจริง: เน็ตหลุดแล้ว process ตาย, กด Ctrl-C, ไฟดับ, ดิสก์เต็ม
+# ทั้งหมดนี้ทิ้งไฟล์ JSON ที่ขาดกลางหรือไฟล์ขนาด 0 ไบต์ไว้
+# ===========================================================================
+
+class _CountingFetch:
+    """นับว่าถูกเรียกกี่ครั้ง เพื่อดูว่า cache ถูกใช้จริงหรือถูกดึงใหม่"""
+
+    def __init__(self, payload):
+        self.payload = payload
+        self.calls = 0
+
+    def __call__(self, url, timeout=120.0):
+        self.calls += 1
+        return self.payload
+
+
+def _client(tmp_path, fetch):
+    from src.etl_chembl import ChemblClient
+    return ChemblClient(
+        base_url="https://example.invalid/api",
+        page_size=100,
+        max_retries=1,
+        retry_base_seconds=0.0,
+        retry_max_seconds=0.0,
+        cache_dir=tmp_path / "cache",
+        fetch_json=fetch,
+        verbose=False,
+    )
+
+
+PAGE = {"activities": [{"molecule_chembl_id": "CHEMBL1"}],
+        "page_meta": {"total_count": 1}}
+
+
+def test_cache_is_used_on_second_run(tmp_path):
+    """ข้อเรียกร้องพื้นฐาน: รันซ้ำต้องไม่ยิงเน็ตใหม่"""
+    fetch = _CountingFetch(PAGE)
+    c1 = _client(tmp_path, fetch)
+    c1.get_paged("activity.json", "activities", "T")
+    assert fetch.calls == 1
+
+    c2 = _client(tmp_path, fetch)
+    c2.get_paged("activity.json", "activities", "T")
+    assert fetch.calls == 1, "รันครั้งที่สองต้องอ่านจาก cache ไม่ยิงเน็ต"
+
+
+def test_truncated_cache_file_is_refetched_not_fatal(tmp_path):
+    """
+    🔴 ไฟล์ JSON ที่ขาดกลาง = สิ่งที่เหลือไว้เมื่อถูกปิดระหว่างเขียน
+
+    ก่อนแก้: json.loads โยน JSONDecodeError -> ทุกการรันหลังจากนั้นพัง
+    ที่หน้าเดิมตลอดไป และข้อความไม่บอกว่าต้องลบไฟล์ไหน
+    """
+    fetch = _CountingFetch(PAGE)
+    c = _client(tmp_path, fetch)
+    c.get_paged("activity.json", "activities", "T")
+    assert fetch.calls == 1
+
+    cache_file = next((tmp_path / "cache").glob("T_*.json"))
+    full = cache_file.read_text(encoding="utf-8")
+    cache_file.write_text(full[:len(full) // 2], encoding="utf-8")   # ตัดครึ่ง
+
+    rows = _client(tmp_path, fetch).get_paged("activity.json", "activities", "T")
+    assert fetch.calls == 2, "ไฟล์เสียต้องถูกดึงใหม่"
+    assert rows == PAGE["activities"]
+    # และต้องซ่อมตัวเอง: รันอีกครั้งต้องใช้ cache ได้แล้ว
+    _client(tmp_path, fetch).get_paged("activity.json", "activities", "T")
+    assert fetch.calls == 2
+
+
+def test_empty_cache_file_is_refetched(tmp_path):
+    """ไฟล์ 0 ไบต์ — สิ่งที่เหลือเมื่อดิสก์เต็มหรือถูกฆ่าทันทีหลังสร้างไฟล์"""
+    fetch = _CountingFetch(PAGE)
+    c = _client(tmp_path, fetch)
+    c.get_paged("activity.json", "activities", "T")
+    cache_file = next((tmp_path / "cache").glob("T_*.json"))
+    cache_file.write_text("", encoding="utf-8")
+
+    _client(tmp_path, fetch).get_paged("activity.json", "activities", "T")
+    assert fetch.calls == 2
+
+
+def test_garbage_cache_file_is_refetched(tmp_path):
+    fetch = _CountingFetch(PAGE)
+    _client(tmp_path, fetch).get_paged("activity.json", "activities", "T")
+    cache_file = next((tmp_path / "cache").glob("T_*.json"))
+    cache_file.write_text("ไม่ใช่ JSON เลย", encoding="utf-8")
+
+    _client(tmp_path, fetch).get_paged("activity.json", "activities", "T")
+    assert fetch.calls == 2
+
+
+def test_cache_write_leaves_no_temp_file(tmp_path):
+    """
+    เขียนแบบ atomic ใช้ไฟล์ชั่วคราวแล้ว replace
+    ถ้าทำถูก ต้องไม่มี .tmp ค้างอยู่หลังเขียนเสร็จ
+    """
+    fetch = _CountingFetch(PAGE)
+    _client(tmp_path, fetch).get_paged("activity.json", "activities", "T")
+    assert list((tmp_path / "cache").glob("*.tmp")) == []
+
+
+def test_leftover_temp_file_does_not_break_resume(tmp_path):
+    """
+    ถ้าถูกฆ่าระหว่างเขียน จะเหลือ .tmp ค้าง — ต้องไม่ถูกเข้าใจผิดว่าเป็น cache
+    """
+    fetch = _CountingFetch(PAGE)
+    _client(tmp_path, fetch).get_paged("activity.json", "activities", "T")
+    (tmp_path / "cache" / "T_0000000.tmp").write_text("{ ขาด", encoding="utf-8")
+
+    rows = _client(tmp_path, fetch).get_paged("activity.json", "activities", "T")
+    assert fetch.calls == 1, "ไฟล์ .tmp ค้างต้องไม่กระทบ cache ที่สมบูรณ์"
+    assert rows == PAGE["activities"]
+
+
+def test_assay_cache_is_also_crash_safe(tmp_path):
+    """เส้นทาง assay metadata ใช้ cache คนละชุด ต้องทนเหมือนกัน"""
+    payload = {"assays": [{"assay_chembl_id": "CHEMBL_A",
+                           "confidence_score": 9, "variant_sequence": None}]}
+    fetch = _CountingFetch(payload)
+    c = _client(tmp_path, fetch)
+    c.fetch_assays(["CHEMBL_A"], "T")
+    assert fetch.calls == 1
+
+    cache_file = next((tmp_path / "cache").glob("T_assay_*.json"))
+    cache_file.write_text("{ ขาดกลาง", encoding="utf-8")
+
+    out = _client(tmp_path, fetch).fetch_assays(["CHEMBL_A"], "T")
+    assert fetch.calls == 2
+    assert "CHEMBL_A" in out

@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 import statistics
 import sys
@@ -124,6 +125,71 @@ class ChemblClient:
             "จะไม่เสียเปล่า".format(self.max_retries, last, url)
         ) from last
 
+    # -- cache ที่ทนต่อการถูกขัดจังหวะ ---------------------------------------
+
+    def _read_cache(self, cache_file: Path) -> dict | None:
+        """
+        อ่านไฟล์ cache หนึ่งหน้า คืน None ถ้าใช้ไม่ได้
+
+        🔴 ทำไมต้องกลืน error ไม่ใช่ปล่อยให้โยน
+        ----------------------------------------------------------------
+        ถ้าโปรแกรมถูกปิดกลางคัน (Ctrl-C, เน็ตหลุดแล้ว process ตาย, ไฟดับ)
+        ไฟล์ที่กำลังเขียนค้างจะเหลือ JSON ที่ไม่ครบ หรือไฟล์ขนาด 0 ไบต์
+
+        ถ้าอ่านแล้วปล่อยให้ json.loads โยน error ออกไป การรันครั้งต่อ ๆ ไป
+        จะพังที่หน้าเดิมทุกครั้งตลอดไป และข้อความที่ได้คือ JSONDecodeError
+        ซึ่งไม่บอกเลยว่าต้องไปลบไฟล์ไหน -> cache ที่ควรช่วยกลับกลายเป็นกับดัก
+
+        คืน None แล้วให้ตัวเรียกดึงใหม่ทับไป เป็นพฤติกรรมที่ถูกต้อง
+        เพราะหน้าที่ดึงไม่ครบก็คือหน้าที่ยังไม่มี
+        """
+        if not cache_file.exists():
+            return None
+        try:
+            text = cache_file.read_text(encoding="utf-8")
+            if not text.strip():
+                raise ValueError("ไฟล์ว่าง")
+            page = json.loads(text)
+        except (json.JSONDecodeError, ValueError, OSError, UnicodeDecodeError):
+            if self.verbose:
+                sys.stdout.write(
+                    "\r    cache เสียหาย ดึงใหม่: {}\n".format(cache_file.name))
+                sys.stdout.flush()
+            try:
+                cache_file.unlink()
+            except OSError:
+                pass
+            return None
+        if not isinstance(page, dict):
+            try:
+                cache_file.unlink()
+            except OSError:
+                pass
+            return None
+        return page
+
+    def _write_cache(self, cache_file: Path, page: dict) -> None:
+        """
+        เขียน cache แบบ atomic: เขียนลงไฟล์ชั่วคราวก่อน แล้วค่อย replace
+
+        🔴 os.replace เป็นการสลับชื่อแบบ atomic ทั้งบน Windows และ Linux
+        ผู้อ่านจึงเห็นไฟล์เป็นสองสถานะเท่านั้น คือ "ยังไม่มี" กับ "มีครบแล้ว"
+        ไม่มีสถานะ "มีแต่ไม่ครบ" ให้ไปพังในการรันครั้งถัดไป
+
+        เขียนทับตรง ๆ แบบเดิมไม่ปลอดภัย เพราะถ้าถูกปิดระหว่างเขียน
+        ไฟล์จะเหลือ JSON ที่ขาดกลางและ cache จะพังถาวร
+        """
+        tmp = cache_file.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(page, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, cache_file)
+        except OSError:
+            # เขียน cache ไม่ได้ไม่ใช่เหตุให้งานทั้งหมดล้ม ข้อมูลยังอยู่ในหน่วยความจำ
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
     # -- การดึงแบบแบ่งหน้าและ cache ทีละหน้า --------------------------------
 
     def get_paged(self, resource: str, result_key: str, cache_tag: str,
@@ -139,12 +205,10 @@ class ChemblClient:
 
         while True:
             cache_file = self.cache_dir / "{}_{:07d}.json".format(cache_tag, offset)
-            if cache_file.exists():
-                page = json.loads(cache_file.read_text(encoding="utf-8"))
-            else:
+            page = self._read_cache(cache_file)
+            if page is None:
                 page = self.get(resource, limit=self.page_size, offset=offset, **params)
-                cache_file.write_text(
-                    json.dumps(page, ensure_ascii=False), encoding="utf-8")
+                self._write_cache(cache_file, page)
 
             rows.extend(page.get(result_key, []))
             meta = page.get("page_meta", {})
@@ -200,13 +264,11 @@ class ChemblClient:
         for i in range(0, len(ids), chunk):
             part = ids[i:i + chunk]
             cache_file = self.cache_dir / "{}_assay_{:05d}.json".format(cache_tag, i)
-            if cache_file.exists():
-                page = json.loads(cache_file.read_text(encoding="utf-8"))
-            else:
+            page = self._read_cache(cache_file)
+            if page is None:
                 page = self.get("assay.json",
                                 assay_chembl_id__in=",".join(part), limit=chunk * 2)
-                cache_file.write_text(
-                    json.dumps(page, ensure_ascii=False), encoding="utf-8")
+                self._write_cache(cache_file, page)
             for a in page.get("assays", []):
                 out[a["assay_chembl_id"]] = a
             if self.verbose:
