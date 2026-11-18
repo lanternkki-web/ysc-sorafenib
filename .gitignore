@@ -16,6 +16,20 @@ data/interim/pdbqt/
 data/interim/docking_out/
 *.pdbqt.gz
 
+# cache ดิบจาก ChEMBL API — ดึงใหม่ได้เสมอ ไม่ใช่ผลลัพธ์ของเรา
+# (โตเร็วมาก: หนึ่งหน้า ~150 KB และมีหลายร้อยหน้าต่อเป้าหมาย)
+data/raw/chembl_cache/
+
+# ลิแกนด์ที่เตรียมเป็น PDBQT — หลายพันไฟล์ สร้างใหม่ได้จาก CSV + seed
+ligands/pdbqt/
+ligands/pdbqt_ref/
+
+# ท่าการจับจาก docking — หนึ่งไฟล์ต่อหนึ่งงาน (หลายพันไฟล์)
+# 🔴 แต่ results.csv และ failures.csv ใน results/ ต้องเก็บ! นั่นคือข้อมูลการทดลอง
+poses/
+**/poses/
+progress.json
+
 # ฐานข้อมูลชิ้นส่วนของ CReM (ใหญ่หลายร้อย MB)
 chembl*.db
 
@@ -42,6 +56,8 @@ desktop.ini
 #   - config/config.yaml                <- พารามิเตอร์ทั้งหมด
 #   - ไฟล์ .pdb ของ receptor            <- ไม่กี่ร้อย KB แต่จำเป็นต่อการทำซ้ำ
 #   - CSV สรุป (attrition, funnel, ผลการจัดอันดับ)
+#   - results/**/results.csv และ failures.csv   <- ข้อมูลการทดลองจริง
+#     (ไฟล์เหล่านี้ไม่ถูก ignore โดยตั้งใจ — ถ้าหายต้อง dock ใหม่หลายสิบชั่วโมง)
 #   - รูปใน figures/
 # ---------------------------------------------------------------------------
 !figures/*.png
