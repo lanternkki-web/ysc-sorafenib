@@ -1,0 +1,324 @@
+# -*- coding: utf-8 -*-
+"""
+ชุดทดสอบ src/merge_db.py — รวมฐานข้อมูลผล docking จากสองเครื่อง
+
+ทำไมต้องมีโมดูลนี้แยกจาก merge_results.py
+---------------------------------------------------------------------------
+merge_results.py รวมไฟล์ results.csv ซึ่งเป็นผลผลิตของ legacy/dock_runner.py
+แต่ pipeline ปัจจุบัน (src/worker.py) เขียนผลลง SQLite ไม่ได้เขียน CSV เลย
+ผลจาก `python -m src.cli dock --shard 0 --of 2` จึงรวมด้วยเครื่องมือเดิมไม่ได้
+
+เทสต์ในไฟล์นี้คือ "นิยามว่าการรวมผลสองเครื่องถูกต้อง" ไม่ใช่ของประดับ
+ถ้าข้อใดพัง ผลจากสองเครื่องจะเชื่อถือไม่ได้โดยไม่มีใครรู้ตัว
+"""
+
+from __future__ import annotations
+
+import copy
+import shutil
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from conftest import seed_jobs
+from src.db import Database
+from src.merge_db import merge_databases
+
+
+# ===========================================================================
+# เครื่องมือช่วยสร้างสถานการณ์ "สองเครื่องที่แบ่งงานกัน"
+# ===========================================================================
+
+def _make_queue(tmp_path: Path, base_config: dict, n_jobs: int = 6) -> Path:
+    """
+    สร้างฐานข้อมูลที่มีคิวงานแล้วหนึ่งไฟล์ คืน path
+
+    นี่คือขั้นตอนจริงที่ผู้ใช้ทำ: สร้างคิวครั้งเดียวบนเครื่องเดียว
+    """
+    path = tmp_path / "queue.sqlite"
+    cfg = copy.deepcopy(base_config)
+    db = Database(path, config=cfg, worker_id="QUEUE")
+    db.init_schema()
+    seed_jobs(db, n_jobs)
+    db.close()
+    return path
+
+
+def _copy_as(src: Path, dest_name: str) -> Path:
+    """
+    คัดลอกคิวไปเป็นฐานข้อมูลของอีกเครื่อง
+
+    ต้องคัดลอกไฟล์ ไม่ใช่สร้างคิวใหม่ เพราะ db.claim_job แบ่งงานด้วย
+    jobs.id % of ถ้าเลข id ของสองเครื่องเหลื่อมกัน งานบางชิ้นจะไม่มีใครทำ
+    """
+    dest = src.parent / dest_name
+    shutil.copy(src, dest)
+    return dest
+
+
+def _score_shard(path: Path, base_config: dict, shard: int, of: int,
+                 worker_id: str, affinity: float = -9.0) -> list[str]:
+    """
+    จำลองว่าเครื่องนี้ dock เฉพาะงานของ shard ตัวเอง คืนรายการ cache_key ที่ทำ
+
+    ใช้ claim_job ตัวจริงเพื่อให้การแบ่งงานเป็นไปตามโค้ดจริง ไม่ใช่ที่เราเดาเอง
+    """
+    cfg = copy.deepcopy(base_config)
+    db = Database(path, config=cfg, worker_id=worker_id)
+    run_id = db.start_run(command="test shard={}".format(shard))
+    done: list[str] = []
+    while True:
+        job = db.claim_job(shard=shard, of=of)
+        if job is None:
+            break
+        db.complete_job(
+            job_id=int(job["id"]), run_id=run_id, affinity=affinity,
+            wall_seconds=1.0, cpu_seconds=1.0, vina_version="1.2.7",
+        )
+        done.append(job["cache_key"])
+    db.finish_run(run_id)
+    db.close()
+    return done
+
+
+def _scores_by_cache_key(path: Path) -> dict[str, float]:
+    """อ่านคะแนนออกมาเป็น cache_key -> affinity เพื่อตรวจผลลัพธ์"""
+    con = sqlite3.connect(str(path))
+    con.row_factory = sqlite3.Row
+    try:
+        rows = con.execute(
+            "SELECT j.cache_key AS k, s.affinity AS a "
+            "FROM scores s JOIN jobs j ON j.id = s.job_id"
+        ).fetchall()
+    finally:
+        con.close()
+    return {r["k"]: r["a"] for r in rows}
+
+
+# ===========================================================================
+# 1. หน้าที่หลัก — รวมผลสองเครื่องให้ครบ
+# ===========================================================================
+
+def test_merge_combines_scores_from_both_machines(tmp_path, base_config):
+    """
+    เครื่อง A ทำ shard 0 เครื่อง B ทำ shard 1 รวมแล้วต้องได้คะแนนครบทุกงาน
+
+    ถ้าข้อนี้พัง = แบ่งงานกันทำแล้วรวมไม่ได้ ซึ่งทำให้การแบ่งสองเครื่องไร้ความหมาย
+    """
+    queue = _make_queue(tmp_path, base_config, n_jobs=6)
+    db_a = _copy_as(queue, "machine_a.sqlite")
+    db_b = _copy_as(queue, "machine_b.sqlite")
+
+    done_a = _score_shard(db_a, base_config, shard=0, of=2, worker_id="A", affinity=-9.5)
+    done_b = _score_shard(db_b, base_config, shard=1, of=2, worker_id="B", affinity=-8.5)
+    assert done_a and done_b, "การแบ่ง shard ต้องให้งานกับทั้งสองเครื่อง"
+
+    out = tmp_path / "merged.sqlite"
+    report = merge_databases([db_a, db_b], out=out)
+
+    merged = _scores_by_cache_key(out)
+    assert len(merged) == 6, "ต้องได้คะแนนครบทุกงานหลังรวม"
+    for key in done_a:
+        assert merged[key] == pytest.approx(-9.5)
+    for key in done_b:
+        assert merged[key] == pytest.approx(-8.5)
+
+    assert report.is_consistent
+    assert report.scored_jobs == 6
+    assert report.missing_jobs == 0
+
+
+def test_merged_jobs_are_marked_done(tmp_path, base_config):
+    """
+    งานที่รับคะแนนมาจากอีกเครื่อง ต้องถูกทำเครื่องหมายว่าเสร็จด้วย
+
+    ถ้าไม่ทำ `cli status` บนไฟล์ที่รวมแล้วจะรายงานว่ายังเหลืองานค้างครึ่งหนึ่ง
+    แล้วผู้ใช้จะสั่ง dock ซ้ำทั้งที่ทำเสร็จแล้ว
+    """
+    queue = _make_queue(tmp_path, base_config, n_jobs=4)
+    db_a = _copy_as(queue, "a.sqlite")
+    db_b = _copy_as(queue, "b.sqlite")
+    _score_shard(db_a, base_config, shard=0, of=2, worker_id="A")
+    _score_shard(db_b, base_config, shard=1, of=2, worker_id="B")
+
+    out = tmp_path / "merged.sqlite"
+    merge_databases([db_a, db_b], out=out)
+
+    con = sqlite3.connect(str(out))
+    try:
+        pending = con.execute(
+            "SELECT COUNT(*) FROM jobs WHERE status != 'done'").fetchone()[0]
+    finally:
+        con.close()
+    assert pending == 0
+
+
+# ===========================================================================
+# 2. ความปลอดภัยของข้อมูล — สิ่งที่สำคัญกว่าการรวมสำเร็จ
+# ===========================================================================
+
+def test_conflicting_affinity_is_reported_and_blocks_write(tmp_path, base_config):
+    """
+    งานเดียวกันได้คะแนนต่างกันจากสองเครื่อง = ผลเทียบกันไม่ได้ ต้องไม่เขียนไฟล์
+
+    Vina ที่ seed เดียวกันต้องให้คะแนนเท่ากันเสมอ ถ้าต่างแปลว่ามีอะไรผิด
+    (คนละเวอร์ชัน / config ต่างกัน / receptor คนละไฟล์)
+    การเลือกค่าใดค่าหนึ่งมาเงียบ ๆ คือการซ่อนหลักฐานว่าการทดลองทำซ้ำไม่ได้
+    """
+    queue = _make_queue(tmp_path, base_config, n_jobs=4)
+    db_a = _copy_as(queue, "a.sqlite")
+    db_b = _copy_as(queue, "b.sqlite")
+
+    # ทั้งสองเครื่องทำงานชุดเดียวกันทั้งหมด (ไม่ได้แบ่ง shard) แต่ได้คะแนนคนละค่า
+    _score_shard(db_a, base_config, shard=0, of=1, worker_id="A", affinity=-9.0)
+    _score_shard(db_b, base_config, shard=0, of=1, worker_id="B", affinity=-7.0)
+
+    out = tmp_path / "merged.sqlite"
+    report = merge_databases([db_a, db_b], out=out)
+
+    assert not report.is_consistent
+    assert len(report.conflicts) == 4
+    assert not out.exists(), "พบค่าขัดกันแล้วต้องไม่เขียนไฟล์ผลลัพธ์"
+
+
+def test_merge_does_not_modify_source_databases(tmp_path, base_config):
+    """
+    ไฟล์ต้นทางต้องไม่ถูกแก้ ถ้ารวมพลาดต้องยังมีของเดิมให้ตั้งต้นใหม่ได้
+
+    ข้อมูล docking ใช้เวลาหลายชั่วโมงกว่าจะได้มา การเผลอเขียนทับคือหายนะ
+    """
+    queue = _make_queue(tmp_path, base_config, n_jobs=4)
+    db_a = _copy_as(queue, "a.sqlite")
+    db_b = _copy_as(queue, "b.sqlite")
+    _score_shard(db_a, base_config, shard=0, of=2, worker_id="A")
+    _score_shard(db_b, base_config, shard=1, of=2, worker_id="B")
+
+    before = (db_a.read_bytes(), db_b.read_bytes())
+    merge_databases([db_a, db_b], out=tmp_path / "merged.sqlite")
+    after = (db_a.read_bytes(), db_b.read_bytes())
+
+    assert before == after, "merge ต้องเปิดไฟล์ต้นทางแบบอ่านอย่างเดียว"
+
+
+def test_queue_mismatch_is_detected(tmp_path, base_config):
+    """
+    ถ้าสองเครื่องสร้างคิวแยกกันจน job id ไม่ตรง ต้องตรวจจับและไม่รวมให้
+
+    นี่คือกับดักที่อันตรายที่สุดของการแบ่ง shard: claim_job ใช้ jobs.id % of
+    ถ้า id เหลื่อมกัน งานบางชิ้นจะไม่มีเครื่องไหนทำเลย และไม่มีสัญญาณเตือนใด ๆ
+    """
+    cfg = copy.deepcopy(base_config)
+
+    db_a = tmp_path / "a.sqlite"
+    a = Database(db_a, config=cfg, worker_id="A")
+    a.init_schema()
+    seed_jobs(a, 4)
+    a.close()
+
+    # เครื่อง B สร้างคิวเองโดยมีโมเลกุลเกินมาหนึ่งตัว -> เลข id เลื่อนทั้งแถว
+    db_b = tmp_path / "b.sqlite"
+    b = Database(db_b, config=cfg, worker_id="B")
+    b.init_schema()
+    seed_jobs(b, 5)
+    b.close()
+
+    report = merge_databases([db_a, db_b], out=tmp_path / "merged.sqlite")
+
+    assert report.queue_mismatch, "ต้องรายงานว่าคิวงานของสองเครื่องไม่ตรงกัน"
+    assert not report.is_consistent
+
+
+def test_jobs_nobody_finished_are_reported(tmp_path, base_config):
+    """
+    งานที่ไม่มีเครื่องไหนทำเสร็จต้องถูกนับและรายงาน ไม่ใช่หายไปเงียบ ๆ
+
+    ถ้าเครื่องหนึ่งดับกลางคืนแล้วเราไม่รู้ จะเอาผลที่ขาดไปครึ่งหนึ่งไปจัดอันดับ
+    """
+    queue = _make_queue(tmp_path, base_config, n_jobs=6)
+    db_a = _copy_as(queue, "a.sqlite")
+    db_b = _copy_as(queue, "b.sqlite")
+
+    _score_shard(db_a, base_config, shard=0, of=2, worker_id="A")
+    # เครื่อง B ไม่ได้ทำอะไรเลย
+
+    report = merge_databases([db_a, db_b], out=tmp_path / "merged.sqlite")
+
+    assert report.missing_jobs == 3
+    assert report.scored_jobs == 3
+
+
+def test_different_config_is_detected(tmp_path, base_config):
+    """
+    ถ้าเครื่องหนึ่งแก้ config.yaml หลังคัดลอกคิวไปแล้ว ต้องตรวจจับให้ได้
+
+    นี่คือกรณีที่ไม่มีอะไรอื่นจับได้เลย: cache_key ถูกคำนวณตอน enqueue
+    มันจึงยังเหมือนเดิมทั้งสองเครื่อง คิวงานก็ตรงกันเป๊ะ แต่คะแนนที่ได้
+    มาจากพารามิเตอร์คนละชุด ร่องรอยเดียวที่เหลืออยู่คือ config_hash ในตาราง runs
+
+    `doctor` เทียบ config hash ได้ก็จริง แต่ต้องอาศัยคนจำไปเทียบเอง
+    ส่วนการตรวจตรงนี้เกิดขึ้นเองทุกครั้งที่รวมผล จึงลืมไม่ได้
+    """
+    queue = _make_queue(tmp_path, base_config, n_jobs=4)
+    db_a = _copy_as(queue, "a.sqlite")
+    db_b = _copy_as(queue, "b.sqlite")
+
+    _score_shard(db_a, base_config, shard=0, of=2, worker_id="A")
+
+    changed = copy.deepcopy(base_config)
+    changed["docking"]["exhaustiveness"] = int(changed["docking"]["exhaustiveness"]) + 8
+    _score_shard(db_b, changed, shard=1, of=2, worker_id="B")
+
+    out = tmp_path / "merged.sqlite"
+    report = merge_databases([db_a, db_b], out=out)
+
+    assert report.config_mismatch, "ต้องรายงานว่าสองเครื่องใช้ config คนละชุด"
+    assert not report.is_consistent
+    assert not out.exists(), "config ไม่ตรงกันแล้วต้องไม่เขียนไฟล์ผลลัพธ์"
+
+
+def test_same_config_passes_the_check(tmp_path, base_config):
+    """
+    คู่กับเทสต์บน — ถ้า config ตรงกันต้องไม่ขึ้นคำเตือน
+
+    คำเตือนที่ขึ้นพร่ำเพรื่อทำให้คนเลิกอ่านคำเตือน ซึ่งอันตรายกว่าไม่เตือนเลย
+    """
+    queue = _make_queue(tmp_path, base_config, n_jobs=4)
+    db_a = _copy_as(queue, "a.sqlite")
+    db_b = _copy_as(queue, "b.sqlite")
+    _score_shard(db_a, base_config, shard=0, of=2, worker_id="A")
+    _score_shard(db_b, base_config, shard=1, of=2, worker_id="B")
+
+    report = merge_databases([db_a, db_b], out=tmp_path / "merged.sqlite")
+
+    assert report.config_mismatch == []
+    assert report.is_consistent
+
+
+def test_merge_is_idempotent(tmp_path, base_config):
+    """รวมซ้ำสองครั้งต้องได้ผลเหมือนเดิม — ผู้ใช้จะรันซ้ำเมื่อไม่แน่ใจเสมอ"""
+    queue = _make_queue(tmp_path, base_config, n_jobs=4)
+    db_a = _copy_as(queue, "a.sqlite")
+    db_b = _copy_as(queue, "b.sqlite")
+    _score_shard(db_a, base_config, shard=0, of=2, worker_id="A")
+    _score_shard(db_b, base_config, shard=1, of=2, worker_id="B")
+
+    out = tmp_path / "merged.sqlite"
+    merge_databases([db_a, db_b], out=out)
+    first = _scores_by_cache_key(out)
+
+    merge_databases([db_a, db_b], out=out)
+    second = _scores_by_cache_key(out)
+
+    assert first == second
+
+
+# ===========================================================================
+# 3. ต่อเข้ากับ CLI รวม
+# ===========================================================================
+
+def test_cli_knows_merge_db_step():
+    """CLI รวมต้องรู้จักขั้นตอนนี้ ไม่งั้นผู้ใช้หาไม่เจอว่ามีเครื่องมือนี้อยู่"""
+    from src.cli import STEPS
+    names = {name for name, _module, _desc in STEPS}
+    assert "merge-db" in names
