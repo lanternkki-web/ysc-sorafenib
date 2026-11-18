@@ -443,6 +443,7 @@ def test_empty_reference_does_not_crash_range():
 from src.reference_set import (          # noqa: E402
     COLUMN_ALIASES,
     find_target_table,
+    heldout_keys,
     resolve_columns,
 )
 
@@ -538,14 +539,15 @@ def test_finds_table_in_spec_module_directory(tmp_path, monkeypatch):
     for d in ("data/processed/chembl", "data/chembl"):
         Path(d).mkdir(parents=True)
         (Path(d) / "RAF1_ic50.csv").write_text("x", encoding="utf-8")
-    assert find_target_table("RAF1") == Path("data/processed/chembl/RAF1_ic50.csv")
+    got = find_target_table("RAF1")
+    assert got.path == Path("data/processed/chembl/RAF1_ic50.csv")
 
 
 def test_falls_back_to_legacy_directory(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     Path("data/chembl").mkdir(parents=True)
     (Path("data/chembl") / "KDR_ic50.csv").write_text("x", encoding="utf-8")
-    assert find_target_table("KDR") == Path("data/chembl/KDR_ic50.csv")
+    assert find_target_table("KDR").path == Path("data/chembl/KDR_ic50.csv")
 
 
 def test_explicit_path_wins(tmp_path, monkeypatch):
@@ -554,7 +556,98 @@ def test_explicit_path_wins(tmp_path, monkeypatch):
     (Path("data/chembl") / "RAF1_ic50.csv").write_text("x", encoding="utf-8")
     mine = tmp_path / "ของฉัน.csv"
     mine.write_text("x", encoding="utf-8")
-    assert find_target_table("RAF1", str(mine)) == mine
+    assert find_target_table("RAF1", str(mine)).path == mine
+
+
+# ===========================================================================
+# 🔴 scaffold split ต้องไม่ถูกทำลาย
+#
+# src/etl_chembl.py แบ่ง 80/20 ด้วย Bemis-Murcko scaffold แล้วเลือกชุดอ้างอิง
+# จากฝั่ง calibration เท่านั้น ถ้าโมดูลนี้ไปอ่านสารทั้งหมดแล้วเลือกใหม่
+# สารฝั่ง held-out จะหลุดเข้าสเกลเปอร์เซ็นไทล์ แปลว่าเราสร้างสเกลจากสาร
+# ที่จะใช้ทดสอบ แล้วเอาสเกลนั้นไปวัดสารตัวเดียวกัน -> ผลตรวจสอบดูดีเกินจริง
+# ===========================================================================
+
+def test_prefers_preselected_reference_set_over_full_pool(tmp_path, monkeypatch):
+    """🔴 ไฟล์ที่แบ่ง scaffold split มาแล้วต้องมาก่อนเสมอ"""
+    monkeypatch.chdir(tmp_path)
+    d = Path("data/processed/chembl")
+    d.mkdir(parents=True)
+    (d / "RAF1_ic50.csv").write_text("x", encoding="utf-8")
+    (d / "RAF1_reference_set.csv").write_text("x", encoding="utf-8")
+
+    got = find_target_table("RAF1")
+    assert got.path == d / "RAF1_reference_set.csv"
+    assert got.preselected is True
+
+
+def test_full_pool_is_flagged_as_not_preselected(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    d = Path("data/processed/chembl")
+    d.mkdir(parents=True)
+    (d / "RAF1_ic50.csv").write_text("x", encoding="utf-8")
+    got = find_target_table("RAF1")
+    assert got.preselected is False
+
+
+def test_heldout_file_is_found_beside_the_table(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    d = Path("data/processed/chembl")
+    d.mkdir(parents=True)
+    (d / "RAF1_ic50.csv").write_text("x", encoding="utf-8")
+    (d / "RAF1_heldout.csv").write_text("x", encoding="utf-8")
+    assert find_target_table("RAF1").heldout_path == d / "RAF1_heldout.csv"
+
+
+def test_heldout_keys_read_both_id_and_inchikey(tmp_path):
+    """
+    ต้องเก็บทั้งรหัส ChEMBL และ InChIKey เพราะ InChIKey ในไฟล์ held-out
+    มาจากการปรับมาตรฐานของ etl_chembl ซึ่งคนละชุดกับของเรา จึงอาจไม่ตรง
+    แต่รหัส ChEMBL ตรงเสมอ
+    """
+    p = tmp_path / "RAF1_heldout.csv"
+    with open(p, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["inchikey", "molecule_chembl_id", "canonical_smiles", "pIC50"])
+        w.writerow(["KEYAAA", "CHEMBL777", SORAFENIB, "7.0"])
+    keys = heldout_keys(p)
+    assert "CHEMBL777" in keys
+    assert "KEYAAA" in keys
+
+
+def test_heldout_compounds_are_excluded_from_the_scale(tmp_path):
+    """
+    🔴 สารฝั่ง held-out ต้องไม่อยู่ในชุดอ้างอิง และ funnel ต้องบันทึกว่าตัดกี่ตัว
+    """
+    p = tmp_path / "RAF1_ic50.csv"
+    with open(p, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["canonical_smiles", "pIC50", "molecule_chembl_id"])
+        w.writerow([SORAFENIB, "7.5", "CHEMBL1"])
+        w.writerow([REGORAFENIB, "6.2", "CHEMBL2"])
+        w.writerow([IMATINIB, "8.1", "CHEMBL3"])
+
+    ref = build_target_reference(p, "CRAF", "craf_model", CONFIG,
+                                 target_size=10, n_strata=2, seed=42,
+                                 exclude_keys={"CHEMBL2"})
+    ids = [r["ligand_id"] for r in ref.compounds]
+    assert "CHEMBL2" not in ids
+    assert len(ids) == 2
+    stages = {s.name: s for s in ref.funnel.stages}
+    assert stages["exclude_heldout"].n_removed == 1
+    ref.funnel.validate()
+
+
+def test_no_exclusion_stage_when_nothing_to_exclude(tmp_path):
+    """ไม่มีอะไรต้องตัด ก็ไม่ควรมีชั้นว่าง ๆ ใน funnel ให้คนอ่านสับสน"""
+    p = tmp_path / "t.csv"
+    with open(p, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["smiles", "pAct", "mol_id"])
+        w.writerow([SORAFENIB, "7.5", "CHEMBL1"])
+    ref = build_target_reference(p, "CRAF", "craf_model", CONFIG,
+                                 10, 2, 42, exclude_keys=None)
+    assert "exclude_heldout" not in {s.name for s in ref.funnel.stages}
 
 
 def test_missing_table_lists_where_it_looked(tmp_path, monkeypatch):

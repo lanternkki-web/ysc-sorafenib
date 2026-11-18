@@ -95,6 +95,22 @@ REQUIRED_COLUMNS = ("smiles", "pAct")
 # (ผลจากโมดูลตามสเปกมาก่อนผลจากสคริปต์เดิม)
 DEFAULT_SEARCH_DIRS = ("data/processed/chembl", "data/chembl")
 
+# 🔴 ลำดับความสำคัญของไฟล์ — เรื่องนี้เป็นประเด็นเชิงวิธีการ ไม่ใช่แค่ความสะดวก
+#
+# src/etl_chembl.py แบ่งสารด้วย Bemis-Murcko scaffold split 80/20 ก่อน
+# แล้วเลือกชุดอ้างอิง **จากฝั่ง calibration เท่านั้น** กันฝั่ง held-out ไว้
+# สำหรับทดสอบว่าวิธีจัดอันดับของเราทำนายฤทธิ์จริงได้ไหม
+#
+# ถ้าเราอ่าน {gene}_ic50.csv (สารทั้งหมด) แล้วเลือกใหม่เอง สารจากฝั่ง held-out
+# จะหลุดเข้ามาอยู่ในสเกลเปอร์เซ็นไทล์ แปลว่าเราสร้างสเกลจากสารที่จะใช้ทดสอบ
+# แล้วเอาสเกลนั้นไปวัดสารตัวเดียวกัน -> ผลการตรวจสอบจะดูดีเกินจริง
+# และกรรมการที่อ่านรายงานอย่างละเอียดจะจับได้
+#
+# จึงใช้ {gene}_reference_set.csv ที่แบ่งมาถูกต้องแล้วเป็นหลัก
+# ถ้าไม่มี ค่อยถอยไปใช้ {gene}_ic50.csv แล้วตัดสาร held-out ออกเองก่อนเลือก
+TABLE_PREFERENCE = ("{gene}_reference_set.csv", "{gene}_ic50.csv")
+HELDOUT_TEMPLATE = "{gene}_heldout.csv"
+
 # ชื่อ ligand_id ของสารอ้างอิงต้องไม่ชนกับไลบรารี (SOR00001 ...)
 # ใช้รหัส ChEMBL ตรง ๆ เพื่อให้ตามรอยกลับไปหาแหล่งข้อมูลได้ทันที
 LIBRARY_PREFIX = "SOR"
@@ -162,30 +178,66 @@ def resolve_columns(header: Sequence[str]) -> dict[str, str]:
     return resolved
 
 
-def find_target_table(gene: str, explicit: str | None = None) -> Path:
-    """
-    หาไฟล์ {gene}_ic50.csv ให้อัตโนมัติ
+@dataclass
+class TableChoice:
+    """ไฟล์ที่เลือกใช้ พร้อมข้อมูลว่ามันถูกแบ่ง scaffold split มาแล้วหรือยัง"""
+    path: Path
+    preselected: bool          # True = เลือกจากฝั่ง calibration มาแล้ว
+    heldout_path: Path | None = None
 
-    มีสองที่ที่ไฟล์นี้เกิดขึ้นได้ (โมดูลตามสเปก กับสคริปต์เดิม) และผู้ใช้
-    ไม่ควรต้องจำว่าไฟล์ของตัวเองอยู่ที่ไหน ถ้าระบุ --craf มาเองก็ใช้ตามนั้น
+
+def find_target_table(gene: str, explicit: str | None = None) -> TableChoice:
+    """
+    หาตารางของเป้าหมายนี้ให้อัตโนมัติ โดยเลือกไฟล์ที่ถูกต้องเชิงวิธีการก่อน
+
+    ลำดับ: {gene}_reference_set.csv (แบ่งมาแล้ว) -> {gene}_ic50.csv (ทั้งหมด)
     """
     if explicit:
         p = Path(explicit)
         if not p.exists():
             raise ReferenceSetError("ไม่พบไฟล์ที่ระบุ: {}".format(p))
-        return p
+        pre = p.name.endswith("_reference_set.csv")
+        return TableChoice(p, pre, _heldout_beside(p, gene))
 
     tried = []
     for d in DEFAULT_SEARCH_DIRS:
-        p = Path(d) / "{}_ic50.csv".format(gene)
-        tried.append(str(p))
-        if p.exists():
-            return p
+        for i, template in enumerate(TABLE_PREFERENCE):
+            p = Path(d) / template.format(gene=gene)
+            tried.append(str(p))
+            if p.exists():
+                return TableChoice(p, i == 0, _heldout_beside(p, gene))
     raise ReferenceSetError(
-        "ไม่พบตาราง IC50 ของ {}\n"
+        "ไม่พบตารางของ {}\n"
         "  หาแล้วที่: {}\n"
         "  สร้างด้วย: python -m src.cli etl-chembl"
         .format(gene, ", ".join(tried)))
+
+
+def _heldout_beside(table: Path, gene: str) -> Path | None:
+    p = table.parent / HELDOUT_TEMPLATE.format(gene=gene)
+    return p if p.exists() else None
+
+
+def heldout_keys(path: str | Path) -> set[str]:
+    """
+    อ่านรหัสของสารฝั่ง held-out เพื่อกันไม่ให้หลุดเข้าชุดอ้างอิง
+
+    ใช้ทั้ง molecule_chembl_id และ InChIKey เพราะ InChIKey ในไฟล์นั้น
+    มาจากการปรับมาตรฐานของ etl_chembl ซึ่งคนละชุดกับของเรา (เราเพิ่ม
+    Uncharger + canonical tautomer) จึงอาจไม่ตรงกัน แต่รหัส ChEMBL ตรงเสมอ
+    """
+    with open(path, newline="", encoding="utf-8-sig") as fh:
+        rows = list(csv.DictReader(fh))
+    if not rows:
+        return set()
+    cols = resolve_columns(list(rows[0].keys()))
+    keys: set[str] = set()
+    for r in rows:
+        for name in ("mol_id", "inchikey"):
+            key = cols.get(name)
+            if key and (r.get(key) or "").strip():
+                keys.add(r[key].strip())
+    return keys
 
 
 def read_chembl_table(path: str | Path) -> list[dict[str, Any]]:
@@ -378,14 +430,29 @@ def build_target_reference(
     target_size: int,
     n_strata: int,
     seed: int,
+    exclude_keys: set[str] | None = None,
 ) -> TargetReference:
-    """ไล่ทุกชั้นของเป้าหมายหนึ่งตัว พร้อมบันทึก funnel ทุกชั้น"""
+    """
+    ไล่ทุกชั้นของเป้าหมายหนึ่งตัว พร้อมบันทึก funnel ทุกชั้น
+
+    exclude_keys = รหัสของสารฝั่ง held-out ที่ต้องกันออก เพื่อไม่ให้สเกล
+    เปอร์เซ็นไทล์ถูกสร้างจากสารชุดเดียวกับที่จะใช้ทดสอบ (ดู TABLE_PREFERENCE)
+    """
     raw = read_chembl_table(path)
     f = Funnel("reference_{}".format(target.lower()))
-
-    kept, dropped = standardize_rows(raw, config)
     f.record("read_chembl", n_in=len(raw), n_out=len(raw),
              description="อ่านจาก {}".format(Path(path).name))
+
+    if exclude_keys:
+        before = len(raw)
+        raw = [r for r in raw
+               if r["mol_id"] not in exclude_keys
+               and r["source_inchikey"] not in exclude_keys]
+        f.record("exclude_heldout", n_in=before, n_out=len(raw),
+                 description="กันสารฝั่ง held-out ออกจากสเกลเปอร์เซ็นไทล์",
+                 reason="อยู่ในชุดทดสอบ")
+
+    kept, dropped = standardize_rows(raw, config)
     f.record("standardize", n_in=len(raw), n_out=len(kept),
              description="ชุดเดียวกับไลบรารี (pH 7.4, uncharge, canonical tautomer)",
              reason="ปรับมาตรฐานไม่ผ่าน")
@@ -586,16 +653,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         craf_rec = default_receptor("CRAF", args.craf_receptor)
         vegfr2_rec = default_receptor("VEGFR2", args.vegfr2_receptor)
 
-        craf_path = find_target_table("RAF1", args.craf)
-        vegfr2_path = find_target_table("KDR", args.vegfr2)
-        print("ตาราง IC50 ที่ใช้")
-        print("  C-RAF  : {}".format(craf_path))
-        print("  VEGFR2 : {}\n".format(vegfr2_path))
+        craf_choice = find_target_table("RAF1", args.craf)
+        vegfr2_choice = find_target_table("KDR", args.vegfr2)
 
-        craf = build_target_reference(craf_path, "CRAF", craf_rec,
-                                      cfg, size, strata, seed)
-        vegfr2 = build_target_reference(vegfr2_path, "VEGFR2", vegfr2_rec,
-                                        cfg, size, strata, seed)
+        print("ตารางที่ใช้")
+        built = []
+        for label, choice in (("C-RAF ", craf_choice), ("VEGFR2", vegfr2_choice)):
+            if choice.preselected:
+                note = "เลือกจากฝั่ง calibration มาแล้ว (เคารพ scaffold split)"
+                exclude = None
+            elif choice.heldout_path is not None:
+                exclude = heldout_keys(choice.heldout_path)
+                note = "สารทั้งหมด — จะกัน held-out {:,} ตัวออกให้".format(
+                    len(exclude))
+            else:
+                exclude = None
+                note = ("⚠️  สารทั้งหมด และไม่พบไฟล์ held-out "
+                        "-> สเกลเปอร์เซ็นไทล์อาจมีสารที่ใช้ทดสอบปนอยู่")
+            print("  {} : {}".format(label, choice.path))
+            print("           {}".format(note))
+            built.append(exclude)
+        print()
+
+        craf = build_target_reference(craf_choice.path, "CRAF", craf_rec,
+                                      cfg, size, strata, seed, built[0])
+        vegfr2 = build_target_reference(vegfr2_choice.path, "VEGFR2", vegfr2_rec,
+                                        cfg, size, strata, seed, built[1])
     except ReferenceSetError as exc:
         print("ผิดพลาด: {}".format(exc), file=sys.stderr)
         return 1
