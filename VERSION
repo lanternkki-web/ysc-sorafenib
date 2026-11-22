@@ -1,1 +1,3 @@
-step10d (2026-11-18) · 364 tests · cache ทนการถูกขัดจังหวะ
+step11a (2026-11-22)
+403 tests
+add: src/cascade.py — 5 AL strategies + budget-vs-recall (ข้อ 7)
