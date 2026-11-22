@@ -56,6 +56,7 @@ class ImportReport:
     rows_read: int = 0
     imported: int = 0
     already_present: int = 0
+    duplicate_molecule: int = 0
     unknown_ligand: list[str] = field(default_factory=list)
     unsuitable_smiles: list[str] = field(default_factory=list)
     conflicts: int = 0
@@ -70,8 +71,15 @@ class ImportReport:
             "",
             "  {:<40} {:>8,}".format("แถวที่อ่านได้", self.rows_read),
             "  {:<40} {:>8,}".format("นำเข้าใหม่", self.imported),
-            "  {:<40} {:>8,}".format("มีอยู่แล้ว ข้ามไป", self.already_present),
+            "  {:<40} {:>8,}".format("เคยนำเข้ามาแล้ว ข้ามไป", self.already_present),
+            "  {:<40} {:>8,}".format("รหัสคนละตัวแต่เป็นโมเลกุลเดียวกัน", self.duplicate_molecule),
         ]
+        if self.duplicate_molecule:
+            lines += [
+                "",
+                "ℹ️  ไลบรารีมีสารเดียวกันหลายรหัส จำนวนโมเลกุลที่ dock จริงจึงน้อยกว่า",
+                "    จำนวนงานที่รัน — ต้องอธิบายข้อนี้ในรายงาน",
+            ]
         if self.unknown_ligand:
             lines += [
                 "",
@@ -202,10 +210,17 @@ def import_legacy_results(
 
     dcfg = config["docking"]
     vina_version = str(dcfg.get("vina_version", "1.2.7"))
-    seen_scored = {
-        r["job_id"] for r in db.conn.execute(
-            "SELECT job_id FROM scores")
+
+    # จำผลการปรับมาตรฐานไว้ เพราะโมเลกุลเดียวกันถูก dock กับหลาย receptor
+    # ของจริงมี ~3,300 โมเลกุล แต่ ~6,600 แถว การคิดซ้ำคือเสียเวลาไปครึ่งหนึ่งฟรี ๆ
+    standardized: dict[str, Any] = {}
+    # แยกสองกรณีที่ดูเหมือนกันแต่คนละความหมาย
+    #   scored_before = เคยนำเข้ามาแล้วในรอบก่อน
+    #   scored_now    = เพิ่งให้คะแนนไปในรอบนี้ (= ไลบรารีมีโมเลกุลซ้ำ)
+    scored_before = {
+        r["job_id"] for r in db.conn.execute("SELECT job_id FROM scores")
     }
+    scored_now: set[int] = set()
 
     for row in rows:
         lig_id = (row.get("ligand_id") or "").strip()
@@ -214,9 +229,13 @@ def import_legacy_results(
             report.unknown_ligand.append(lig_id)
             continue
 
-        try:
-            std = standardize_smiles(smiles, config)
-        except (StandardizationError, ValueError):
+        if smiles not in standardized:
+            try:
+                standardized[smiles] = standardize_smiles(smiles, config)
+            except (StandardizationError, ValueError):
+                standardized[smiles] = None
+        std = standardized[smiles]
+        if std is None:
             report.unsuitable_smiles.append(lig_id)
             continue
 
@@ -237,8 +256,11 @@ def import_legacy_results(
             selected_by="legacy_import",
         )
 
-        if job_id in seen_scored:
+        if job_id in scored_before:
             report.already_present += 1
+            continue
+        if job_id in scored_now:
+            report.duplicate_molecule += 1
             continue
 
         wall = float(row.get("wall_s") or 0.0)
@@ -249,7 +271,7 @@ def import_legacy_results(
             cpu_seconds=wall * float(cpu_per_job),
             vina_version=vina_version,
         )
-        seen_scored.add(job_id)
+        scored_now.add(job_id)
         report.imported += 1
 
     return report

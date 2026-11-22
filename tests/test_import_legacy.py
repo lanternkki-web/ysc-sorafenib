@@ -165,6 +165,35 @@ def test_unknown_ligand_is_reported_not_dropped(db, tmp_path, base_config):
     assert report.unknown_ligand == ["SOR09999"]
 
 
+def test_duplicate_molecules_are_counted_separately(db, tmp_path, base_config):
+    """
+    ligand_id คนละตัวแต่เป็นโมเลกุลเดียวกัน ต้องรายงานแยกจาก "นำเข้าซ้ำ"
+
+    สองกรณีนี้ต่างกันโดยสิ้นเชิง
+      นำเข้าซ้ำ        -> รันคำสั่งเดิมอีกรอบ ไม่มีอะไรต้องทำ
+      โมเลกุลซ้ำ       -> ไลบรารีมีสารเดียวกันหลายรหัส เป็นข้อค้นพบเกี่ยวกับข้อมูล
+                          ที่ต้องอธิบายในรายงาน เพราะจำนวนโมเลกุลที่ dock จริง
+                          น้อยกว่าจำนวนงานที่รัน
+
+    ถ้ายุบรวมสองกรณีเป็นตัวเลขเดียว ผู้ใช้จะเห็นแค่ "ตัวเลขหายไป"
+    แล้วอธิบายไม่ได้ว่าหายไปไหน ซึ่งเป็นคำถามแรกที่กรรมการถาม
+    """
+    manifest = tmp_path / "manifest.csv"
+    _write_manifest(manifest, [("SOR00001", "CCO"),
+                               ("SOR00002", "CCO"),      # โมเลกุลเดียวกัน คนละรหัส
+                               ("SOR00003", "CCCO")])
+    src = tmp_path / "results" / "craf"
+    _write_results(src, [_row("SOR00001"), _row("SOR00002"), _row("SOR00003")])
+
+    run_id = db.start_run(command="import")
+    report = import_legacy_results(
+        db, sources=[src], manifest_path=manifest, config=base_config, run_id=run_id)
+
+    assert report.imported == 2
+    assert report.duplicate_molecule == 1
+    assert report.already_present == 0, "ยังไม่เคยนำเข้ามาก่อน ไม่ใช่การนำเข้าซ้ำ"
+
+
 def test_unknown_receptor_is_refused(db, tmp_path, base_config):
     """
     ชื่อ receptor ที่ไม่มีใน config ต้องหยุดทันที ไม่ใช่เดาว่าหมายถึงตัวไหน

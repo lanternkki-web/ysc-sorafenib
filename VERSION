@@ -1,3 +1,3 @@
-step11d (2026-11-22)
-417 tests
-add: src/import_legacy.py — นำผล results.csv รุ่นเก่าเข้าฐานข้อมูล
+step11e (2026-11-22)
+418 tests
+import-legacy: แยกรายงาน "นำเข้าซ้ำ" ออกจาก "โมเลกุลซ้ำ" + cache การปรับมาตรฐาน
