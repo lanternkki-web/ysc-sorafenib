@@ -158,3 +158,56 @@ def test_doctor_checks_config_hash(capsys):
     out = capsys.readouterr().out
     assert "config hash" in out
     assert "ต้องตรงกันทั้งสองเครื่อง" in out
+
+
+# ===========================================================================
+# ข้อผิดพลาดที่เกิดจากลำดับการใช้งาน ไม่ใช่บั๊ก
+# ===========================================================================
+
+def test_setup_error_is_shown_without_a_traceback(capsys, monkeypatch):
+    """
+    ผู้ใช้ที่ยังไม่ได้รันขั้นตอนก่อนหน้า ต้องได้ข้อความที่อ่านรู้เรื่อง
+    ไม่ใช่ traceback เต็มจอ
+
+    traceback บอกว่า "โปรแกรมพัง" ทั้งที่ความจริงคือ "ยังไม่ได้ทำขั้นก่อนหน้า"
+    ซึ่งคนละเรื่องกัน คนที่เพิ่งตั้งเครื่องใหม่จะคิดว่าโค้ดเสียแล้วหยุดทำ
+    ทั้งที่แค่ต้องรันอีกคำสั่งก่อน
+    """
+    import importlib
+
+    from src.errors import SetupError
+
+    module = importlib.import_module("src.generate")
+
+    def raise_setup_error(argv):
+        raise SetupError("ยังไม่มี receptor ในฐานข้อมูล — รัน enqueue ก่อน")
+
+    monkeypatch.setattr(module, "main", raise_setup_error)
+
+    code = main(["generate"])
+    out = capsys.readouterr().out
+
+    assert code == 1
+    assert "ยังไม่มี receptor" in out
+    assert "enqueue" in out
+    assert "Traceback" not in out
+
+
+def test_real_bugs_are_not_swallowed(monkeypatch):
+    """
+    ข้อผิดพลาดที่ไม่ได้ตั้งใจ ต้องโยนออกมาตามปกติพร้อม traceback
+
+    ถ้าดักทุกข้อผิดพลาดแล้วพิมพ์สวย ๆ บั๊กจริงจะถูกกลบจนหาไม่เจอ
+    ซึ่งแย่กว่า traceback น่าเกลียดมาก
+    """
+    import importlib
+
+    module = importlib.import_module("src.generate")
+
+    def raise_real_bug(argv):
+        raise RuntimeError("บั๊กจริงที่ไม่ได้ตั้งใจ")
+
+    monkeypatch.setattr(module, "main", raise_real_bug)
+
+    with pytest.raises(RuntimeError, match="บั๊กจริง"):
+        main(["generate"])

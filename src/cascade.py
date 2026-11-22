@@ -37,6 +37,8 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from .errors import SetupError
+
 # ชุดกลยุทธ์ทั้งหมดที่โมดูลนี้รู้จัก — ตรงกับ active_learning.strategies ใน config
 STRATEGY_NAMES: tuple[str, ...] = (
     "random", "greedy", "uncertainty", "ucb", "greedy_diverse",
@@ -394,7 +396,7 @@ def seed_structure_ids(db, selection_path: str | Path, scored: Mapping[int, floa
     """
     p = Path(selection_path)
     if not p.exists():
-        raise ValueError(
+        raise SetupError(
             "ไม่พบไฟล์การแบ่งไลบรารีที่ {}\n"
             "  สร้างด้วย: python -m src.cli select".format(p))
 
@@ -426,13 +428,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     receptor_id = resolve_receptor_id(db, args.receptor)
     scored, smiles_by_id = load_scored_structures(db, receptor_id)
     if not scored:
-        print("ยังไม่มีคะแนน docking ของ receptor นี้ — รัน dock ก่อน")
-        return 1
+        raise SetupError(
+            "ยังไม่มีคะแนน docking ของ receptor นี้\n"
+            "  ขั้นตอนก่อนหน้า: python -m src.cli enqueue  แล้วตามด้วย dock")
 
     seed_ids = seed_structure_ids(db, args.selection, scored)
     if not seed_ids:
-        print("seed set ยังไม่มีตัวไหนถูก dock เลย — รัน dock ให้ครบ seed set ก่อน")
-        return 1
+        raise SetupError(
+            "seed set ยังไม่มีตัวไหนถูก dock เลย\n"
+            "  ต้อง dock ให้ครอบคลุม seed set ก่อนจึงจะเทียบกลยุทธ์ได้")
 
     k = int(args.k if args.k is not None else config["analysis"]["primary_k"])
     pool_ids = sorted(scored)

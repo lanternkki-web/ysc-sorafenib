@@ -52,6 +52,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from .db import Database, canonical_json, hash_text, load_config
+from .errors import SetupError
 
 # คุณลักษณะเชิงกายภาพที่ป้อนเข้าโมเดล — ใช้ชื่อเดียวกับ filters.MolecularProperties
 # เพื่อให้ "คุณสมบัติ" หมายถึงสิ่งเดียวกันตลอดทั้งโครงงาน
@@ -415,7 +416,9 @@ def resolve_receptor_id(db: Database, name: str | None) -> int:
     """หา receptor จากชื่อ ถ้าไม่ระบุและมีตัวเดียวก็ใช้ตัวนั้น"""
     rows = db.conn.execute("SELECT id, name FROM receptors ORDER BY id").fetchall()
     if not rows:
-        raise ValueError("ยังไม่มี receptor ในฐานข้อมูล — รัน enqueue ก่อน")
+        raise SetupError(
+            "ยังไม่มี receptor ในฐานข้อมูล\n"
+            "  ขั้นตอนก่อนหน้า: python -m src.cli generate  แล้วตามด้วย enqueue")
     if name is None:
         if len(rows) == 1:
             return int(rows[0]["id"])

@@ -1,3 +1,3 @@
-step11a (2026-11-22)
-403 tests
-add: src/cascade.py — 5 AL strategies + budget-vs-recall (ข้อ 7)
+step11b (2026-11-22)
+405 tests
+fix: ขั้นตอนที่ยังทำไม่ได้ บอกเป็นข้อความ ไม่ใช่ traceback

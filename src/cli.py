@@ -250,7 +250,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         build_parser().print_help()
         return 2
 
-    return dispatch(command, args[1:])
+    # ดักเฉพาะ SetupError เท่านั้น ไม่ดัก Exception ทั้งหมด
+    # เพราะถ้ากลบบั๊กจริงไว้ใต้ข้อความสวย ๆ จะหาสาเหตุไม่เจอเลย
+    # ซึ่งแย่กว่า traceback น่าเกลียดมาก
+    from .errors import SetupError
+    try:
+        return dispatch(command, args[1:])
+    except SetupError as exc:
+        print()
+        print("ยังทำขั้นตอนนี้ไม่ได้")
+        print("-" * 62)
+        print(exc)
+        print()
+        print("ดูลำดับขั้นตอนทั้งหมดได้ด้วย: python -m src.cli")
+        return 1
 
 
 if __name__ == "__main__":                                 # pragma: no cover
