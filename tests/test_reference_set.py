@@ -442,6 +442,7 @@ def test_empty_reference_does_not_crash_range():
 
 from src.reference_set import (          # noqa: E402
     COLUMN_ALIASES,
+    DEFAULT_SEARCH_DIRS,
     find_target_table,
     heldout_keys,
     resolve_columns,
@@ -651,9 +652,22 @@ def test_no_exclusion_stage_when_nothing_to_exclude(tmp_path):
 
 
 def test_missing_table_lists_where_it_looked(tmp_path, monkeypatch):
+    """
+    หาตารางไม่เจอ ต้องบอกว่าไปหามาแล้วที่ไหนบ้าง และสร้างด้วยคำสั่งอะไร
+
+    เทียบด้วย str(Path(d)) ไม่ใช่สตริงที่มี / ตายตัว
+    ------------------------------------------------------------------
+    Python เขียน path ด้วยตัวคั่นของระบบปฏิบัติการ ข้อความเดียวกันจึงเป็น
+    data/processed/chembl บน Linux แต่เป็น data\\processed\\chembl บน Windows
+
+    การแสดงตัวคั่นตามระบบเป็นพฤติกรรมที่ถูกต้อง ผู้ใช้ Windows ก๊อปไปวางใน
+    File Explorer ได้ทันที สิ่งที่ผิดคือเทสต์ที่ฮาร์ดโค้ด / ไว้ ซึ่งทำให้
+    เครื่อง Windows ขึ้นแดงทั้งที่โค้ดทำงานถูกต้องทุกอย่าง
+    """
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ReferenceSetError) as exc:
         find_target_table("RAF1")
     msg = str(exc.value)
-    assert "data/processed/chembl" in msg and "data/chembl" in msg
+    for d in DEFAULT_SEARCH_DIRS:
+        assert str(Path(d)) in msg, "ต้องบอกด้วยว่าหาที่ {} มาแล้ว".format(d)
     assert "etl-chembl" in msg
