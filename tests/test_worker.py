@@ -320,3 +320,74 @@ def test_stats_summary_is_readable(ready_db):
     text = stats.summary()
     assert "CPU time" in text
     assert "เฉลี่ยต่องาน" in text
+
+
+# ===========================================================================
+# ตรวจว่าไฟล์ receptor ในเครื่องยังเป็นไฟล์เดียวกับที่ลงทะเบียนไว้
+# ===========================================================================
+
+def test_changed_receptor_file_is_refused(tmp_path, base_config):
+    """
+    ถ้าไฟล์ receptor ถูกแก้หรือถูกแทนที่หลัง enqueue ต้องไม่ยอม dock ต่อ
+
+    ทำไมต้องตรวจซ้ำ ทั้งที่ enqueue คำนวณ hash ไว้แล้ว
+    ------------------------------------------------------------------
+    วิธีใช้งานสองเครื่องคือสร้างคิวครั้งเดียวแล้วคัดลอกไฟล์ฐานข้อมูลไปอีกเครื่อง
+    ฐานข้อมูลจึงพก hash ของไฟล์ "เครื่องแรก" ติดไปด้วย แต่ตอน dock จริง
+    แต่ละเครื่องอ่านไฟล์ .pdbqt ของตัวเองจากดิสก์
+
+    ถ้าสองไฟล์นั้นไม่เหมือนกัน แต่ละเครื่องจะ dock ใส่โปรตีนคนละไฟล์
+    โดยไม่มีอะไรฟ้องเลย และเพราะแบ่ง shard กันไปคนละครึ่ง merge_db
+    ก็จับไม่ได้ด้วย เพราะไม่มีงานไหนทับกันให้เทียบคะแนน
+
+    นี่คือความผิดพลาดที่ผลลัพธ์ยังดูสมเหตุสมผลทุกประการ จึงต้องกันที่ต้นทาง
+    """
+    import copy
+
+    from src.db import Database, file_sha256
+    from src.errors import SetupError
+    from src.worker import verify_receptor_files
+
+    pdbqt = tmp_path / "craf_model.pdbqt"
+    pdbqt.write_text("ATOM      1  N   ALA A   1      0.000   0.000   0.000\n",
+                     encoding="utf-8")
+
+    cfg = copy.deepcopy(base_config)
+    db = Database(tmp_path / "t.sqlite", config=cfg, worker_id="T")
+    db.init_schema()
+    db.add_receptor(
+        name="craf_model", target="CRAF", file_hash=file_sha256(pdbqt),
+        box_center=(1.0, 2.0, 3.0), box_size=(20.0, 20.0, 20.0),
+        file_path=str(pdbqt))
+
+    verify_receptor_files(db)          # ตรงกันอยู่ ต้องผ่านเฉย ๆ
+
+    pdbqt.write_text("ATOM      1  N   ALA A   1      9.999   0.000   0.000\n",
+                     encoding="utf-8")
+
+    with pytest.raises(SetupError) as exc:
+        verify_receptor_files(db)
+    msg = str(exc.value)
+    assert "craf_model" in msg
+    db.close()
+
+
+def test_missing_receptor_file_is_refused(tmp_path, base_config):
+    """ไฟล์หายไปเลยก็ต้องบอกให้ชัดว่าไฟล์ไหน ไม่ใช่ปล่อยให้ vina พังทีหลัง"""
+    import copy
+
+    from src.db import Database
+    from src.errors import SetupError
+    from src.worker import verify_receptor_files
+
+    cfg = copy.deepcopy(base_config)
+    db = Database(tmp_path / "t.sqlite", config=cfg, worker_id="T")
+    db.init_schema()
+    db.add_receptor(
+        name="vegfr2_4asd", target="VEGFR2", file_hash="a" * 64,
+        box_center=(1.0, 2.0, 3.0), box_size=(20.0, 20.0, 20.0),
+        file_path=str(tmp_path / "ไม่มีไฟล์นี้.pdbqt"))
+
+    with pytest.raises(SetupError, match="vegfr2_4asd"):
+        verify_receptor_files(db)
+    db.close()

@@ -162,6 +162,55 @@ def _receptor_hash(pdbqt: Path) -> str:
     return "MISSING:" + hash_text(str(pdbqt))
 
 
+def verify_receptor_files(db: Database) -> None:
+    """
+    ตรวจว่าไฟล์ receptor ในเครื่องนี้ยังเป็นไฟล์เดียวกับที่ลงทะเบียนไว้ตอน enqueue
+
+    ทำไมต้องตรวจซ้ำ ทั้งที่ enqueue คำนวณ hash ไว้แล้ว
+    ------------------------------------------------------------------
+    วิธีใช้งานสองเครื่องคือสร้างคิวครั้งเดียวแล้วคัดลอกไฟล์ฐานข้อมูลไปอีกเครื่อง
+    ฐานข้อมูลจึงพก hash ของไฟล์ "เครื่องแรก" ติดไปด้วย แต่ตอน dock จริง
+    แต่ละเครื่องอ่านไฟล์ .pdbqt ของตัวเองจากดิสก์
+
+    ถ้าสองไฟล์นั้นไม่เหมือนกัน แต่ละเครื่องจะ dock ใส่โปรตีนคนละไฟล์
+    โดยไม่มีอะไรฟ้อง และเพราะแบ่ง shard กันไปคนละครึ่ง merge_db ก็จับไม่ได้
+    เพราะไม่มีงานไหนทับกันให้เทียบคะแนน
+
+    ตรวจครั้งเดียวตอนเริ่มรัน ไม่ใช่ทุกงาน เพราะไฟล์ไม่เปลี่ยนระหว่างรัน
+    และการ hash ไฟล์หลายร้อย KB ทุกงานเป็นการเสียเวลาเปล่า
+    """
+    from .db import file_sha256
+    from .errors import SetupError
+
+    problems: list[str] = []
+    rows = db.conn.execute(
+        "SELECT name, file_path, file_hash FROM receptors ORDER BY name").fetchall()
+
+    for row in rows:
+        if not row["file_path"]:
+            continue
+        path = Path(row["file_path"])
+        if not path.exists():
+            problems.append("  {} : ไม่พบไฟล์ {}".format(row["name"], path))
+            continue
+        actual = file_sha256(path)
+        if actual != row["file_hash"]:
+            problems.append(
+                "  {} : ไฟล์ไม่ตรงกับที่ลงทะเบียนไว้\n"
+                "      ไฟล์นี้      {}\n"
+                "      ที่ลงทะเบียน {}\n"
+                "      {}".format(row["name"], actual[:16], row["file_hash"][:16], path))
+
+    if problems:
+        raise SetupError(
+            "ไฟล์ receptor ไม่ตรงกับที่ลงทะเบียนไว้ตอนสร้างคิวงาน\n"
+            + "\n".join(problems)
+            + "\n\n"
+            "  คะแนน docking ขึ้นกับไฟล์ receptor โดยตรง ถ้าใช้คนละไฟล์\n"
+            "  ผลจากสองเครื่องจะเทียบกันไม่ได้ และจะไม่มีอะไรฟ้องให้รู้เลย\n"
+            "  ขอไฟล์ .pdbqt ตัวเดียวกับเครื่องที่สร้างคิวมาใช้ อย่าแปลงใหม่เอง")
+
+
 def _vina_version(config: Mapping[str, Any]) -> str:
     """เวอร์ชันของ vina — เป็นส่วนหนึ่งของ cache key เพราะคะแนนขึ้นกับเวอร์ชัน"""
     return str(config["docking"].get("vina_version", "1.2.7"))
@@ -380,6 +429,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     # ---- run ----
     if (args.shard is None) != (args.of is None):
         ap.error("ต้องระบุ --shard และ --of คู่กัน")
+
+    # ตรวจไฟล์ receptor ก่อนเริ่ม ไม่ใช่หลังจาก dock ไปแล้วหลายชั่วโมง
+    verify_receptor_files(db)
 
     run_id = db.start_run(command="worker run shard={} of={}".format(args.shard, args.of))
     worker = Worker(db, config, run_id, shard=args.shard, of=args.of)
