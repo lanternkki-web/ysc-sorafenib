@@ -38,6 +38,7 @@ STEPS: list[tuple[str, str, str]] = [
     ("etl-chembl", "src.etl_chembl", "ตอนที่ 4 — ดึงและคัดกรอง IC50 จาก ChEMBL"),
     ("reference-set", "src.reference_set",
      "ตอนที่ 4 — เลือกชุดสารอ้างอิงแล้วสร้าง worklist สำหรับ dock"),
+    ("load-reference", "src.reference_db", "ตอนที่ 4 — นำชุดสารอ้างอิงเข้าฐานข้อมูลเพื่อรอ dock"),
     ("benchmark",  "src.benchmark", "ตอนที่ 5 — วัดว่าเครื่องนี้ควรรัน docking กี่ process"),
     ("enqueue",    "src.worker",    "ตอนที่ 5 — สร้างคิวงาน docking"),
     ("dock",       "src.worker",    "ตอนที่ 5 — เริ่ม docking (รองรับ --shard N --of M)"),
@@ -201,6 +202,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
 
     if command == "reference-set":
         from .reference_set import main as m
+        return m(list(rest))
+
+    if command == "load-reference":
+        from .reference_db import main as m
         return m(list(rest))
 
     if command == "benchmark":
