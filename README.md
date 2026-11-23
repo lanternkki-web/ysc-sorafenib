@@ -27,23 +27,43 @@ Derivatives against C-RAF and VEGFR2 through Scaffold-Based Molecular Generation
 
 ---
 
-## การติดตั้ง (Windows + Miniforge)
+## 🔴 เปิดเครื่องมาแล้วเริ่มยังไง — อ่านก่อน
 
-เปิด **Miniforge Prompt** (ไม่ใช่ PowerShell) แล้วรันทีละบรรทัด
+**ทุกคำสั่งในเอกสารนี้ต้องรันจากโฟลเดอร์ที่ `git clone` ลงมา** ไม่ใช่โฟลเดอร์แม่
 
 ```
-conda activate ysc
-cd C:\YSC-sorafenib
-pip install pyyaml psutil pytest
-conda install -c conda-forge rdkit=2026.09.1
-pip install crem dimorphite-dl
+cd C:\YSC-sorafenib\ysc-pipeline
+```
+
+โฟลเดอร์ที่ถูกคือโฟลเดอร์ที่มี `src\` กับ `config\` อยู่ข้างใน
+ถ้ายืนผิดที่ ไม่ได้แค่หาโมดูลไม่เจอ แต่โปรแกรมจะ**สร้างฐานข้อมูลเปล่าขึ้นมาใหม่**
+โดยไม่แจ้งอะไรเลย แล้วทุกคำสั่งหลังจากนั้นจะทำงานบนข้อมูลว่าง
+
+👉 รายละเอียดและข้อผิดพลาดที่เจอบ่อย: [docs/การใช้งานประจำวัน.md](docs/การใช้งานประจำวัน.md)
+
+## การติดตั้ง (Windows + Miniforge)
+
+เปิด **Miniforge Prompt** (ไม่ใช่ PowerShell หรือ Command Prompt) แล้วรันทีละบรรทัด
+
+```
+conda install -y -c conda-forge rdkit=2026.09.1 gemmi numpy scipy pandas scikit-learn
+pip install crem==0.3.2 dimorphite-dl==2.1.0 meeko==0.8.0 psutil pytest pyyaml
+```
+
+> ลำดับสำคัญ: ให้ conda ลงของสายวิทยาศาสตร์ทั้งก้อนก่อน แล้วค่อยใช้ pip เฉพาะตัวที่
+> conda ไม่มี เพราะ RDKit จาก conda-forge ถูกคอมไพล์มาคู่กับ numpy ของ conda
+> ถ้าลง numpy ทับด้วย pip ทีหลังจะเจอ error ตอน import ที่หาสาเหตุยากมาก
+
+ตรวจว่าเครื่องพร้อมแล้วจริง
+
+```
+python -m src.cli doctor
 ```
 
 ## การรันเทสต์
 
 ```
-cd C:\YSC-sorafenib
-python -m pytest -v
+python -m pytest -q
 ```
 
 ผลลัพธ์ที่ถูกต้องคือ `418 passed`
@@ -97,3 +117,13 @@ python -m src.cli merge-db --inputs db/machine_a.sqlite db/machine_b.sqlite --ou
 > `src/merge_results.py` (คำสั่ง `merge`) เป็นคนละตัวกัน — ตัวนั้นรวมไฟล์
 > `results.csv` ของ `legacy/dock_runner.py` ซึ่งเป็นสคริปต์รุ่นเก่า
 > ผลจาก `dock --shard` เก็บในฐานข้อมูล ต้องใช้ `merge-db` เท่านั้น
+
+---
+
+## เอกสารประกอบ
+
+| เอกสาร | เนื้อหา |
+|---|---|
+| [การใช้งานประจำวัน](docs/การใช้งานประจำวัน.md) | เปิดเครื่องมาแล้วเริ่มยังไง ข้อผิดพลาดที่เจอบ่อย ลำดับคำสั่งทั้งหมด |
+| [บันทึกการนำเข้าผล docking](docs/บันทึกการนำเข้าผล_docking.md) | ผลจากสคริปต์รุ่นเก่า 6,611 งาน ข้อจำกัดของข้อมูล และสิ่งที่ยังค้าง |
+| [การคัดกรอง wild-type](docs/การคัดกรอง_wild_type.md) | ผลการเทียบวิธีคัดกรองข้อมูล ChEMBL |
