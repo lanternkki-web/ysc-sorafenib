@@ -391,3 +391,52 @@ def test_missing_receptor_file_is_refused(tmp_path, base_config):
     with pytest.raises(SetupError, match="vegfr2_4asd"):
         verify_receptor_files(db)
     db.close()
+
+
+# ===========================================================================
+# enqueue ต้องไม่แตะสารอ้างอิง
+# ===========================================================================
+
+def test_enqueue_skips_reference_compounds(tmp_path, base_config):
+    """
+    `enqueue` ต้องข้ามโมเลกุลที่ติดป้าย source='reference'
+
+    สารอ้างอิงต้องคู่กับเป้าหมายของตัวเองเท่านั้น ซึ่ง load-reference
+    จัดการให้แล้วโดยอ่านจาก worklist ที่ระบุคู่ไว้ชัดเจน
+
+    ส่วน enqueue จับทุกโครงสร้างคูณทุก receptor ซึ่งถูกสำหรับไลบรารี
+    แต่ถ้าเผลอจับสารอ้างอิงด้วย จะได้คู่ผิดฝา เช่นสารอ้างอิงของ C-RAF
+    ถูกส่งไป dock กับ VEGFR2 ซึ่งได้ตัวเลขที่เอาไปใช้ไม่ได้
+
+    นี่เป็นกฎ ไม่ใช่ตัวเลือก เพราะถ้าปล่อยให้เป็นหน้าที่ของผู้ใช้ที่ต้องจำ
+    ความผิดพลาดนี้จะกลับมาทุกครั้งที่มีคนรัน enqueue ซ้ำ
+    """
+    import copy
+
+    from src.db import Database
+    from src.worker import enqueue_all
+
+    cfg = copy.deepcopy(base_config)
+    db = Database(tmp_path / "t.sqlite", config=cfg, worker_id="T")
+    db.init_schema()
+
+    lib = db.add_molecule(smiles="CCO", inchikey="LIBMOL000001-AAAAAAAAAA-N",
+                          source="legacy_import")
+    db.add_structure(molecule_id=lib, protonation_state="s0",
+                     smiles="CCO", inchikey="LIBMOL000001-AAAAAAAAAA-N")
+
+    ref = db.add_molecule(smiles="CCCO", inchikey="REFMOL000001-AAAAAAAAAA-N",
+                          source="reference")
+    db.add_structure(molecule_id=ref, protonation_state="s0",
+                     smiles="CCCO", inchikey="REFMOL000001-AAAAAAAAAA-N")
+
+    info = enqueue_all(db, cfg, receptor_names=["craf_model"], structure_set=1)
+
+    assert info["jobs_created"] == 1, "ต้องสร้างงานให้ไลบรารีตัวเดียว ไม่รวมสารอ้างอิง"
+
+    rows = db.conn.execute(
+        """SELECT m.source AS source FROM jobs j
+             JOIN structures st ON st.id = j.structure_id
+             JOIN molecules  m  ON m.id = st.molecule_id""").fetchall()
+    assert {r["source"] for r in rows} == {"legacy_import"}
+    db.close()

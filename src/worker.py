@@ -118,8 +118,26 @@ def enqueue_all(
             notes=r.get("note"),
         )
 
+    # 🔴 ข้ามสารอ้างอิงเสมอ ไม่ใช่ตัวเลือก
+    #
+    # สารอ้างอิงต้องคู่กับเป้าหมายของตัวเองเท่านั้น ซึ่ง load-reference จัดการให้แล้ว
+    # โดยอ่านจาก worklist ที่ระบุคู่ไว้ชัดเจน
+    #
+    # ส่วนคำสั่งนี้จับทุกโครงสร้างคูณทุก receptor ซึ่งถูกสำหรับไลบรารีอนุพันธ์
+    # แต่ถ้าเผลอจับสารอ้างอิงด้วย จะได้คู่ผิดฝา เช่นสารอ้างอิงของ C-RAF
+    # ถูกส่งไป dock กับ VEGFR2 ซึ่งได้ตัวเลขที่เอาไปใช้ไม่ได้ และกินเวลาเครื่องฟรี
+    #
+    # ทำเป็นกฎตายตัวเพราะถ้าปล่อยให้เป็นหน้าที่ของผู้ใช้ที่ต้องจำ
+    # ความผิดพลาดนี้จะกลับมาทุกครั้งที่มีคนรัน enqueue ซ้ำ
     structures = db.conn.execute(
-        "SELECT id FROM structures ORDER BY id").fetchall()
+        """
+        SELECT st.id AS id
+          FROM structures st
+          JOIN molecules m ON m.id = st.molecule_id
+         WHERE m.source IS NULL OR m.source != 'reference'
+         ORDER BY st.id
+        """
+    ).fetchall()
     if not structures:
         raise ValueError("ไม่มี structure ในฐานข้อมูล — รัน src.generate ก่อน")
 
