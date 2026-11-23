@@ -162,6 +162,45 @@ def _receptor_hash(pdbqt: Path) -> str:
     return "MISSING:" + hash_text(str(pdbqt))
 
 
+def register_receptors(
+    db: Database,
+    names: Sequence[str],
+    config: Mapping[str, Any],
+) -> dict[str, int]:
+    """
+    ลงทะเบียน receptor ตามชื่อที่ระบุลงฐานข้อมูล คืนชื่อ -> id
+
+    ชื่อที่ไม่มีใน config ต้องหยุดทันที ไม่ใช่เดาว่าหมายถึงตัวไหน
+    คะแนน docking ผูกกับ receptor ที่ใช้คำนวณ ถ้าเดาผิดคือเอาคะแนนไปแปะ
+    กับโปรตีนผิดตัว ซึ่งทำให้ข้อสรุปทั้งหมดผิดโดยไม่มีอะไรฟ้อง
+    """
+    from .errors import SetupError
+
+    known = config["receptors"]
+    unknown = sorted({n for n in names if n not in known})
+    if unknown:
+        raise SetupError(
+            "อ้างถึง receptor ที่ไม่มีใน config: {}\n"
+            "  ที่มีอยู่: {}".format(", ".join(unknown), ", ".join(sorted(known))))
+
+    ids: dict[str, int] = {}
+    for name in sorted(set(names)):
+        r = known[name]
+        if r.get("center") is None or r.get("size") is None:
+            raise SetupError(
+                "receptor {} ยังไม่มีค่า docking box ใน config — ใช้งานไม่ได้".format(name))
+        pdbqt = Path(r["pdbqt"])
+        ids[name] = db.add_receptor(
+            name=name, target=r["target"], file_hash=_receptor_hash(pdbqt),
+            box_center=r["center"], box_size=r["size"],
+            structure_set=int(r.get("set", 1)), pdb_id=r.get("pdb_id"),
+            chain=r.get("chain"), file_path=str(pdbqt),
+            conformational_state=r.get("conformational_state"),
+            notes=r.get("note"),
+        )
+    return ids
+
+
 def verify_receptor_files(db: Database) -> None:
     """
     ตรวจว่าไฟล์ receptor ในเครื่องนี้ยังเป็นไฟล์เดียวกับที่ลงทะเบียนไว้ตอน enqueue

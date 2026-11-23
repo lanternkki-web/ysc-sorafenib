@@ -66,6 +66,8 @@ class ReferenceLoadReport:
     rows_read: int = 0
     loaded: int = 0
     already_present: int = 0
+    jobs_created: int = 0
+    jobs_already_present: int = 0
     unreadable: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
@@ -76,6 +78,8 @@ class ReferenceLoadReport:
             "  {:<40} {:>8,}".format("แถวที่อ่านได้", self.rows_read),
             "  {:<40} {:>8,}".format("เพิ่มใหม่", self.loaded),
             "  {:<40} {:>8,}".format("มีอยู่แล้วในฐานข้อมูล", self.already_present),
+            "  {:<40} {:>8,}".format("งาน docking ที่สร้างใหม่", self.jobs_created),
+            "  {:<40} {:>8,}".format("งานที่มีอยู่แล้ว", self.jobs_already_present),
         ]
         if self.unreadable:
             lines += [
@@ -90,7 +94,7 @@ class ReferenceLoadReport:
 
         lines += [
             "",
-            "ขั้นต่อไป: python -m src.cli enqueue   แล้วตามด้วย dock",
+            "ขั้นต่อไป: python -m src.cli dock      (คิวงานสร้างให้แล้ว ไม่ต้อง enqueue ซ้ำ)",
         ]
         return "\n".join(lines)
 
@@ -115,11 +119,38 @@ def read_reference_csv(path: str | Path) -> list[tuple[str, str]]:
     return out
 
 
+def read_worklist(path: str | Path) -> list[tuple[str, str]]:
+    """
+    อ่าน worklist ของ reference-set คืน (ligand_id, ชื่อ receptor)
+
+    คอลัมน์ receptor ในไฟล์นี้คือสิ่งที่บอกว่าสารตัวนี้เป็นสารอ้างอิง
+    "ของเป้าหมายไหน" ซึ่งเป็นข้อมูลที่ขาดไม่ได้ เพราะสารอ้างอิงของ C-RAF
+    เอาไป dock กับ VEGFR2 แล้วได้ตัวเลขที่ไม่มีความหมาย
+    """
+    p = Path(path)
+    if not p.exists():
+        raise SetupError(
+            "ไม่พบ worklist ที่ {}\n"
+            "  สร้างก่อนด้วย: python -m src.cli reference-set".format(p))
+
+    with io.open(p, "r", encoding="utf-8-sig", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+
+    out: list[tuple[str, str]] = []
+    for r in rows:
+        lig = (r.get("ligand_id") or "").strip()
+        rec = (r.get("receptor") or "").strip()
+        if lig and rec:
+            out.append((lig, rec))
+    return out
+
+
 def load_reference_ligands(
     db,
     csv_path: str | Path,
     config: Mapping[str, Any],
     run_id: int,
+    worklists: Sequence[str | Path] | None = None,
 ) -> ReferenceLoadReport:
     """
     เพิ่มสารอ้างอิงเข้าตาราง molecules และ structures คืนรายงาน
@@ -135,6 +166,7 @@ def load_reference_ligands(
     report.rows_read = len(pairs)
 
     seen_inchikeys: set[str] = set()
+    structure_by_ligand: dict[str, int] = {}
     for lig_id, smiles in pairs:
         try:
             std = standardize_smiles(smiles, config)
@@ -158,11 +190,56 @@ def load_reference_ligands(
                 source="reference", run_id=run_id)
             report.loaded += 1
 
-        db.add_structure(
+        structure_by_ligand[lig_id] = db.add_structure(
             molecule_id=mol_id, protonation_state=SINGLE_FORM_STATE,
             smiles=std.smiles, inchikey=std.inchikey)
 
+    if worklists:
+        _enqueue_from_worklists(
+            db, worklists, structure_by_ligand, config, report)
+
     return report
+
+
+def _enqueue_from_worklists(
+    db,
+    worklists: Sequence[str | Path],
+    structure_by_ligand: Mapping[str, int],
+    config: Mapping[str, Any],
+    report: ReferenceLoadReport,
+) -> None:
+    """
+    สร้างคิวงานโดยจับคู่สารอ้างอิงกับ receptor ของเป้าหมายตัวเองเท่านั้น
+
+    ไม่ใช้ enqueue_all เพราะคำสั่งนั้นจับทุกโครงสร้างคูณทุก receptor
+    ซึ่งจะสร้างงานที่เอาผลไปใช้ไม่ได้จำนวนมาก (สารอ้างอิงของ C-RAF
+    คูณกับ VEGFR2 และในทางกลับกัน)
+    """
+    from .worker import register_receptors
+
+    pairs: list[tuple[str, str]] = []
+    for wl in worklists:
+        pairs.extend(read_worklist(wl))
+
+    receptor_ids = register_receptors(db, [rec for _lig, rec in pairs], config)
+
+    dcfg = config["docking"]
+    vina_version = str(dcfg.get("vina_version", "1.2.7"))
+    for lig_id, receptor in pairs:
+        structure_id = structure_by_ligand.get(lig_id)
+        if structure_id is None:
+            continue              # สารที่ปรับมาตรฐานไม่ได้ รายงานไว้แล้วข้างบน
+        _job_id, created = db.enqueue_job(
+            structure_id=structure_id,
+            receptor_id=receptor_ids[receptor],
+            exhaustiveness=int(dcfg["exhaustiveness"]),
+            seed=int(dcfg["seed"]),
+            vina_version=vina_version,
+            al_round=0,
+            selected_by="reference_set",
+        )
+        report.jobs_created += int(created)
+        report.jobs_already_present += int(not created)
 
 
 # ===========================================================================
@@ -177,6 +254,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--config", default="config/config.yaml")
     ap.add_argument("--ligands", default="data/processed/reference_ligands.csv",
                     help="ไฟล์รายชื่อสารอ้างอิงที่ reference-set สร้างไว้")
+    ap.add_argument("--worklists", nargs="+",
+                    default=["worklists/reference_craf.csv",
+                             "worklists/reference_vegfr2.csv"],
+                    help="worklist ที่บอกว่าสารแต่ละตัวเป็นสารอ้างอิงของเป้าหมายไหน")
     args = ap.parse_args(argv)
 
     config = load_config(args.config)
@@ -188,7 +269,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         notes="นำชุดสารอ้างอิงเข้าฐานข้อมูล ติดป้าย source='reference' "
               "และใช้รูปมาตรฐานเดียวต่อโมเลกุลเหมือนไลบรารี")
 
-    report = load_reference_ligands(db, args.ligands, config=config, run_id=run_id)
+    report = load_reference_ligands(db, args.ligands, config=config, run_id=run_id,
+                                    worklists=args.worklists)
     db.finish_run(run_id)
 
     print("=" * 70)

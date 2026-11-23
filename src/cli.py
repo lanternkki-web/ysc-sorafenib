@@ -42,6 +42,7 @@ STEPS: list[tuple[str, str, str]] = [
     ("benchmark",  "src.benchmark", "ตอนที่ 5 — วัดว่าเครื่องนี้ควรรัน docking กี่ process"),
     ("enqueue",    "src.worker",    "ตอนที่ 5 — สร้างคิวงาน docking"),
     ("dock",       "src.worker",    "ตอนที่ 5 — เริ่ม docking (รองรับ --shard N --of M)"),
+    ("prune-queue", "src.prune_queue", "ลบงานที่ยังไม่ได้ทำออกจากคิว (ไม่แตะงานที่มีคะแนนแล้ว)"),
     ("status",     "src.worker",    "ตอนที่ 5 — ดูความคืบหน้าของคิวงาน"),
     ("surrogate",  "src.surrogate", "ตอนที่ 6 — เทรนโมเดลทำนายคะแนน แล้วทำนายทั้งไลบรารี"),
     ("cascade",    "src.cascade",   "ตอนที่ 7 — เทียบกลยุทธ์เลือกโมเลกุลมา dock (active learning)"),
@@ -179,6 +180,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
     ขั้นตอน enqueue / dock / status เป็น subcommand ของ src.worker อยู่แล้ว
     จึงแปลงชื่อให้ตรงกันก่อนส่งต่อ ส่วนขั้นตอนอื่นส่งอาร์กิวเมนต์ไปตรง ๆ
     """
+    if command == "prune-queue":
+        from .prune_queue import main as m
+        return m(list(rest))
+
     if command in {"enqueue", "status"}:
         from .worker import main as worker_main
         return worker_main([command, *rest])

@@ -40,6 +40,17 @@ REFERENCE_SMILES = [
 ]
 
 
+def _write_worklist(path: Path, rows) -> Path:
+    """worklist ของ reference-set — คอลัมน์ receptor คือตัวบอกว่าคู่กับเป้าหมายไหน"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with io.open(path, "w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["ligand_id", "ligand_pdbqt", "receptor", "seed"])
+        for lig_id, receptor in rows:
+            w.writerow([lig_id, "ligands/pdbqt_ref/{}.pdbqt".format(lig_id), receptor, 42])
+    return path
+
+
 def _write_reference_csv(path: Path, rows) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     with io.open(path, "w", encoding="utf-8", newline="") as fh:
@@ -167,3 +178,72 @@ def test_unreadable_smiles_are_reported_not_dropped(db, tmp_path, base_config):
 def test_cli_knows_load_reference_step():
     from src.cli import STEPS
     assert "load-reference" in {name for name, _module, _desc in STEPS}
+
+
+# ===========================================================================
+# 4. จับคู่สารอ้างอิงกับเป้าหมายของตัวเองเท่านั้น
+# ===========================================================================
+
+def test_each_reference_compound_is_queued_only_against_its_own_target(
+        db, tmp_path, base_config):
+    """
+    สารอ้างอิงของ C-RAF ต้องเข้าคิวกับ craf_model เท่านั้น ไม่ใช่กับทุก receptor
+
+    สารอ้างอิงของ C-RAF คือสารที่มีข้อมูล IC50 กับ C-RAF จริงจาก ChEMBL
+    หน้าที่ของมันคือบอกว่า "ฤทธิ์ระดับนี้ได้คะแนน docking เท่าไรที่ C-RAF"
+    เอาไป dock กับ VEGFR2 ก็ได้ตัวเลขออกมา แต่ตัวเลขนั้นไม่มีความหมาย
+    เพราะเราไม่รู้ว่าสารพวกนั้นมีฤทธิ์กับ VEGFR2 เท่าไร
+
+    ถ้าไม่กันไว้ คิวจะโตขึ้นหลายเท่าด้วยงานที่ใช้ผลไม่ได้
+    """
+    ligands = _write_reference_csv(tmp_path / "reference_ligands.csv", REFERENCE_SMILES)
+    craf_wl = _write_worklist(tmp_path / "wl_craf.csv",
+                              [("REF00001", "craf_model"), ("REF00002", "craf_model")])
+    vegfr2_wl = _write_worklist(tmp_path / "wl_vegfr2.csv",
+                                [("REF00003", "vegfr2_4asd"), ("REF00004", "vegfr2_4asd")])
+
+    run_id = db.start_run(command="load reference")
+    report = load_reference_ligands(
+        db, ligands, worklists=[craf_wl, vegfr2_wl],
+        config=base_config, run_id=run_id)
+
+    assert report.jobs_created == 4, "สารสี่ตัว ตัวละหนึ่งงาน ไม่ใช่สี่คูณจำนวน receptor"
+
+    rows = db.conn.execute(
+        """SELECT r.name AS receptor, COUNT(*) AS n
+             FROM jobs j JOIN receptors r ON r.id = j.receptor_id
+            GROUP BY r.name ORDER BY r.name""").fetchall()
+    assert {r["receptor"]: r["n"] for r in rows} == {"craf_model": 2, "vegfr2_4asd": 2}
+
+
+def test_a_compound_in_both_sets_gets_one_job_per_target(db, tmp_path, base_config):
+    """
+    สารที่อยู่ทั้งสองชุดอ้างอิงต้องได้สองงาน — ชุดละหนึ่ง
+
+    เป็นเรื่องปกติที่สารตัวเดียวมีข้อมูล IC50 ทั้งสองเป้าหมาย
+    และเราต้องการคะแนนของมันทั้งสองฝั่งจริง ๆ
+    """
+    ligands = _write_reference_csv(tmp_path / "reference_ligands.csv",
+                                   REFERENCE_SMILES[:1])
+    craf_wl = _write_worklist(tmp_path / "wl_craf.csv", [("REF00001", "craf_model")])
+    vegfr2_wl = _write_worklist(tmp_path / "wl_vegfr2.csv", [("REF00001", "vegfr2_4asd")])
+
+    run_id = db.start_run(command="load reference")
+    report = load_reference_ligands(
+        db, ligands, worklists=[craf_wl, vegfr2_wl],
+        config=base_config, run_id=run_id)
+
+    assert report.jobs_created == 2
+    n_mol = db.conn.execute("SELECT COUNT(*) AS n FROM molecules").fetchone()["n"]
+    assert n_mol == 1, "โมเลกุลเดียวกันต้องไม่ถูกเพิ่มซ้ำ"
+
+
+def test_unknown_receptor_in_worklist_is_refused(db, tmp_path, base_config):
+    """ชื่อ receptor ที่ไม่มีใน config ต้องหยุดทันที ไม่ใช่เดาว่าหมายถึงตัวไหน"""
+    ligands = _write_reference_csv(tmp_path / "reference_ligands.csv", REFERENCE_SMILES)
+    wl = _write_worklist(tmp_path / "wl.csv", [("REF00001", "ไม่มีตัวนี้")])
+
+    run_id = db.start_run(command="load reference")
+    with pytest.raises(SetupError, match="ไม่มีตัวนี้"):
+        load_reference_ligands(db, ligands, worklists=[wl],
+                               config=base_config, run_id=run_id)
