@@ -256,3 +256,60 @@ def test_table_has_no_warning_for_realistic_job_lengths():
                  BenchmarkRow(4, 2, 10, 500.0, 3600.0)]
     text = format_table(realistic, {"physical_cores": 8, "logical_threads": 16})
     assert "สั้นเกินกว่าจะวัดได้แม่น" not in text
+
+
+# ===========================================================================
+# คู่ที่วัดไม่ได้ ต้องถูกข้าม ไม่ใช่ทำให้ทั้งคำสั่งพัง
+# ===========================================================================
+
+def test_only_single_thread_pairs_are_measured():
+    """
+    วัดได้เฉพาะคู่ที่เธรดภายใน vina = 1 เท่านั้น
+
+    สเปกขอให้ลองทุกคู่ (process x เธรด) ที่คูณกันเท่าจำนวนเธรดของเครื่อง
+    แต่ dock.py บังคับว่า --cpu ต้องเป็น 1 เสมอ เพื่อให้ผลทำซ้ำได้
+    คู่ที่เธรด > 1 จึงรันไม่ได้เลย ไม่ใช่แค่ "ไม่ควรใช้"
+
+    ก่อนแก้: benchmark พยายามวัดคู่พวกนั้นแล้วพังทั้งคำสั่งกลางทาง
+    ผู้ใช้เสียเวลาไปกับคู่แรกแล้วไม่ได้ผลอะไรเลย
+    """
+    from src.benchmark import candidate_grid, split_grid
+
+    measurable, skipped = split_grid(candidate_grid(8))
+
+    assert measurable, "ต้องมีคู่ที่วัดได้อย่างน้อยหนึ่งคู่"
+    assert all(threads == 1 for _procs, threads in measurable)
+    assert skipped, "เครื่อง 8 เธรดต้องมีคู่ที่ข้ามด้วย"
+    assert all(threads != 1 for _procs, threads in skipped)
+
+
+def test_no_pair_is_lost_between_the_two_groups():
+    """ทุกคู่ต้องไปอยู่กลุ่มใดกลุ่มหนึ่ง ไม่หายไปเฉย ๆ"""
+    from src.benchmark import candidate_grid, split_grid
+
+    grid = candidate_grid(8)
+    measurable, skipped = split_grid(grid)
+    assert sorted(measurable + skipped) == sorted(grid)
+
+
+def test_skipped_pairs_really_are_rejected_by_the_docking_code():
+    """
+    เหตุผลที่ข้ามต้องเป็นเหตุผลจริง ไม่ใช่ตัวเลขที่เขียนตายไว้เฉย ๆ
+
+    ผูกการตัดสินใจของ benchmark เข้ากับกฎจริงใน dock.py
+    ถ้าวันหนึ่งมีคนผ่อนกฎนั้น เทสต์นี้จะเตือนว่า benchmark ต้องแก้ตาม
+    """
+    import pytest
+
+    from src.benchmark import candidate_grid, split_grid
+    from src.dock import build_vina_command
+
+    _measurable, skipped = split_grid(candidate_grid(8))
+
+    for _procs, threads in skipped:
+        with pytest.raises(ValueError, match="cpu"):
+            build_vina_command(
+                vina_exe="vina.exe", receptor_pdbqt="r.pdbqt", ligand_pdbqt="l.pdbqt",
+                out_pdbqt="o.pdbqt", center=(0.0, 0.0, 0.0), size=(20.0, 20.0, 20.0),
+                exhaustiveness=8, num_modes=9, energy_range=3.0,
+                seed=42, cpu=threads)

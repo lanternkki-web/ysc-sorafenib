@@ -100,6 +100,29 @@ def candidate_grid(logical_threads: int) -> list[tuple[int, int]]:
     return pairs
 
 
+def split_grid(
+    pairs: Sequence[tuple[int, int]],
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """
+    แยกคู่ที่ "วัดได้จริง" ออกจากคู่ที่ "วัดไม่ได้" คืน (วัดได้, ข้าม)
+
+    ทำไมมีคู่ที่วัดไม่ได้
+    ------------------------------------------------------------------
+    สเปกขอให้ลองทุกคู่ (จำนวน process x เธรดภายใน vina) ที่คูณกันเท่ากับ
+    จำนวนเธรดของเครื่อง แต่ dock.py บังคับว่า --cpu ต้องเป็น 1 เสมอ
+    เพื่อให้ผลทำซ้ำได้ คู่ที่เธรด > 1 จึง **รันไม่ได้เลย** ไม่ใช่แค่ไม่ควรใช้
+
+    เดิมโมดูลนี้พยายามวัดคู่พวกนั้นด้วย แล้วพังทั้งคำสั่งกลางทาง
+    ผู้ใช้เสียเวลาไปกับคู่แรก (ห้านาที) แล้วไม่ได้ผลอะไรกลับมาเลย
+
+    ยังคืนรายการที่ข้ามออกมาด้วย เพื่อให้รายงานบอกได้ว่าพิจารณาครบทุกคู่แล้ว
+    และข้ามด้วยเหตุผลอะไร ไม่ใช่เงียบ ๆ หายไป
+    """
+    measurable = [(p, t) for p, t in pairs if t == 1]
+    skipped = [(p, t) for p, t in pairs if t != 1]
+    return measurable, skipped
+
+
 def _run_batch(
     job_fn: Callable[[int], float],
     job_ids: Sequence[int],
@@ -290,10 +313,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     print("เครื่องนี้: {} คอร์จริง / {} เธรด".format(
         topo["physical_cores"], topo["logical_threads"]))
     grid = candidate_grid(topo["logical_threads"])
-    print("จะทดสอบ {} คู่ x {} งาน\n".format(len(grid), len(structure_ids)))
+    measurable, skipped = split_grid(grid)
+    print("คู่ที่เป็นไปได้ทั้งหมด {} คู่ — วัดจริง {} คู่ x {} งาน".format(
+        len(grid), len(measurable), len(structure_ids)))
+    if skipped:
+        print("ข้าม {} คู่ที่เธรดภายใน vina > 1 ({}) เพราะ dock บังคับ --cpu 1".format(
+            len(skipped),
+            ", ".join("{}x{}".format(p, t) for p, t in skipped)))
+        print("  ถ้า vina ใช้หลายเธรด ลำดับการสุ่มจะเปลี่ยน ผลจึงทำซ้ำไม่ได้")
+    print()
 
     results: list[BenchmarkRow] = []
-    for n_proc, n_thread in grid:
+    for n_proc, n_thread in measurable:
         print("  กำลังวัด {} process x {} เธรด ...".format(n_proc, n_thread), end="")
         sys.stdout.flush()
         job_fn = RealDockingJob(args.config, n_thread)
