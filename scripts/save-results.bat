@@ -9,30 +9,31 @@ REM  ผลการทดลองทั้งหมดอยู่ใน db\ys
 REM  ไม่ได้ส่งขึ้นไป (ต้องสั่ง git add เอง) ผลคือการคำนวณหลายร้อย CPU-hours
 REM  อาจไม่มีสำเนาอยู่ที่ไหนเลยนอกจากเครื่องเดียว
 REM
-REM  ไฟล์นี้รวมขั้นตอนทั้งหมดไว้ ดับเบิลคลิกหรือพิมพ์ชื่อไฟล์ก็ทำงาน
-REM
-REM  วิธีใช้
+REM  วิธีใช้ (รันจากโฟลเดอร์ repo)
 REM    scripts\save-results.bat
 REM    scripts\save-results.bat "ข้อความอธิบายเพิ่มเติม"
 REM ===========================================================================
 
 setlocal
 
-cd /d "%~dp0\.."
+REM ย้ายไปโฟลเดอร์ repo เสมอ ไม่ว่าจะเรียกจากที่ไหน
+REM %~dp0 ลงท้ายด้วย \ อยู่แล้ว จึงต่อ .. ได้ตรง ๆ ไม่ต้องใส่ \ อีก
+cd /d "%~dp0.."
 
 echo ======================================================================
 echo  บันทึกผลการทดลองขึ้น GitHub
 echo ======================================================================
 echo.
+echo โฟลเดอร์: %CD%
+echo.
 
 if not exist "db\ysc.sqlite" (
     echo [หยุด] ไม่พบ db\ysc.sqlite
-    echo        ต้องรันจากโฟลเดอร์ repo และต้องมีฐานข้อมูลอยู่แล้ว
+    echo        ต้องมีฐานข้อมูลก่อนจึงจะบันทึกผลได้
     goto :end
 )
 
-for %%F in ("db\ysc.sqlite") do set SIZE=%%~zF
-set /a SIZE_MB=%SIZE%/1048576
+for %%F in ("db\ysc.sqlite") do set /a SIZE_MB=%%~zF/1048576
 echo ขนาดฐานข้อมูล: %SIZE_MB% MB
 
 if %SIZE_MB% GTR 90 (
@@ -48,37 +49,40 @@ echo [1/4] ตรวจว่าโค้ดยังทำงานได้
 call python -m pytest -q
 if errorlevel 1 (
     echo.
-    echo [หยุด] มีเทสต์ไม่ผ่าน — ไม่ควรบันทึกผลตอนที่โค้ดยังมีปัญหา
+    echo [หยุด] มีเทสต์ไม่ผ่าน ไม่ควรบันทึกผลตอนที่โค้ดยังมีปัญหา
     goto :end
 )
 
 echo.
 echo [2/4] เพิ่มไฟล์ผลการทดลอง
 git add db/ysc.sqlite
-git add data/processed/*.json 2>nul
-git add data/processed/*.csv 2>nul
-git add VERSION README.md docs 2>nul
+if exist "data\processed" git add data/processed
+git add VERSION README.md docs
 
 git diff --cached --quiet
 if not errorlevel 1 (
-    echo        ไม่มีอะไรเปลี่ยนแปลงตั้งแต่ครั้งที่แล้ว
+    echo        ไม่มีอะไรเปลี่ยนแปลงตั้งแต่ครั้งที่แล้ว ไม่ต้องบันทึกซ้ำ
     goto :end
 )
 
 echo.
 echo [3/4] บันทึก
-set MSG=%~1
-if "%MSG%"=="" set MSG=บันทึกผลการทดลอง
-
-for /f "tokens=1-3 delims=/ " %%a in ("%DATE%") do set TODAY=%%c-%%a-%%b
-git commit -q -m "ข้อมูล: %MSG% (%TODAY%)"
+set "MSG=%~1"
+if "%MSG%"=="" set "MSG=บันทึกผลการทดลอง"
+git commit -q -m "ข้อมูล: %MSG%"
+if errorlevel 1 (
+    echo.
+    echo [หยุด] commit ไม่สำเร็จ
+    goto :end
+)
 
 echo.
 echo [4/4] ส่งขึ้น GitHub
 git push
 if errorlevel 1 (
     echo.
-    echo [หยุด] push ไม่สำเร็จ — ลองใหม่อีกครั้ง หรือเช็กการเชื่อมต่อเน็ต
+    echo [หยุด] push ไม่สำเร็จ เช็กการเชื่อมต่อเน็ตแล้วลองใหม่
+    echo        งานที่ commit ไว้ยังอยู่ ไม่ได้หายไปไหน
     goto :end
 )
 
