@@ -1,0 +1,160 @@
+{
+  "date": "2026-11-11",
+  "parent_smiles": "CNC(=O)c1cc(Oc2ccc(NC(=O)Nc3ccc(Cl)c(C(F)(F)F)c3)cc2)ccn1",
+  "scaffold_smarts": "c1ccccc1[NX3][CX3](=[OX1])[NX3]c1ccccc1",
+  "scaffold_atom_ids": [
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    21,
+    26,
+    27,
+    28
+  ],
+  "replace_ids": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    20,
+    22,
+    23,
+    24,
+    25,
+    29,
+    30,
+    31
+  ],
+  "generation": {
+    "crem_db": "crem_db/chembl33_sa2_f5.db",
+    "radius": 3,
+    "min_inc": -2,
+    "max_inc": 2,
+    "n_iterations": 1,
+    "max_replacements": 5000,
+    "seed": 42,
+    "ncores": 4,
+    "ligand_id_prefix": "SOR",
+    "ligand_id_digits": 5
+  },
+  "standardize": {
+    "keep_largest_fragment": true,
+    "uncharge": true,
+    "canonical_tautomer": true,
+    "ph_min": 7.4,
+    "ph_max": 7.4,
+    "dimorphite_precision": 1.0,
+    "max_protonation_variants": 128
+  },
+  "filters": {
+    "lipinski": {
+      "max_mw": 500.0,
+      "max_logp": 5.0,
+      "max_hbd": 5,
+      "max_hba": 10,
+      "max_violations": 1
+    },
+    "use_pains": true,
+    "use_brenk": true
+  },
+  "attrition": [
+    {
+      "order": 1,
+      "stage": "นำเข้าจากไฟล์เดิม",
+      "description": "จุดตั้งต้น",
+      "n_in": 3322,
+      "n_out": 3322,
+      "n_removed": 0,
+      "pct_kept": 100.0,
+      "reason": ""
+    },
+    {
+      "order": 2,
+      "stage": "อ่าน SMILES ได้",
+      "description": "",
+      "n_in": 3322,
+      "n_out": 3322,
+      "n_removed": 0,
+      "pct_kept": 100.0,
+      "reason": ""
+    },
+    {
+      "order": 3,
+      "stage": "ปรับมาตรฐานผ่าน",
+      "description": "",
+      "n_in": 3322,
+      "n_out": 3322,
+      "n_removed": 0,
+      "pct_kept": 100.0,
+      "reason": ""
+    },
+    {
+      "order": 4,
+      "stage": "แกน diaryl urea ยังอยู่",
+      "description": "",
+      "n_in": 3322,
+      "n_out": 3322,
+      "n_removed": 0,
+      "pct_kept": 100.0,
+      "reason": ""
+    },
+    {
+      "order": 5,
+      "stage": "ไม่ซ้ำ (InChIKey)",
+      "description": "",
+      "n_in": 3322,
+      "n_out": 3322,
+      "n_removed": 0,
+      "pct_kept": 100.0,
+      "reason": ""
+    },
+    {
+      "order": 6,
+      "stage": "Lipinski (ผิดไม่เกิน 1 ข้อ)",
+      "description": "",
+      "n_in": 3322,
+      "n_out": 3322,
+      "n_removed": 0,
+      "pct_kept": 100.0,
+      "reason": ""
+    },
+    {
+      "order": 7,
+      "stage": "ไม่ติด PAINS",
+      "description": "",
+      "n_in": 3322,
+      "n_out": 3322,
+      "n_removed": 0,
+      "pct_kept": 100.0,
+      "reason": ""
+    },
+    {
+      "order": 8,
+      "stage": "ไม่ติด Brenk",
+      "description": "",
+      "n_in": 3322,
+      "n_out": 3322,
+      "n_removed": 0,
+      "pct_kept": 100.0,
+      "reason": ""
+    }
+  ],
+  "n_final": 3322,
+  "n_scaffolds": 1036,
+  "warnings": [],
+  "imported_from": "C:\\YSC-sorafenib\\ligands\\library_filtered.csv",
+  "run_id": 1
+}

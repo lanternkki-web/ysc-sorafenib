@@ -1,0 +1,62 @@
+{
+  "accessed": "2026-11-18",
+  "base_url": "https://www.ebi.ac.uk/chembl/api/data",
+  "standard_types": [
+    "IC50"
+  ],
+  "assay_type": "B",
+  "min_confidence_score": 9,
+  "wild_type_method": "variant_sequence ของ ChEMBL (ไม่ใช่การค้นคำในข้อความ)",
+  "targets": {
+    "RAF1": {
+      "label": "C-RAF",
+      "accession": "P04049",
+      "target_chembl_ids": [
+        "CHEMBL1906"
+      ],
+      "n_compounds": 2180,
+      "n_scaffolds": 770,
+      "n_calibration": 1744,
+      "n_heldout": 436,
+      "n_reference_set": 650,
+      "legacy_text_flag_count": 3176,
+      "variant_assays_removed": 42
+    },
+    "KDR": {
+      "label": "VEGFR2",
+      "accession": "P35968",
+      "target_chembl_ids": [
+        "CHEMBL279"
+      ],
+      "n_compounds": 7274,
+      "n_scaffolds": 2700,
+      "n_calibration": 5819,
+      "n_heldout": 1455,
+      "n_reference_set": 650,
+      "legacy_text_flag_count": 39,
+      "variant_assays_removed": 0
+    },
+    "BRAF": {
+      "label": "B-RAF",
+      "accession": "P15056",
+      "target_chembl_ids": [
+        "CHEMBL5145"
+      ],
+      "n_compounds": 950,
+      "n_scaffolds": 394,
+      "n_calibration": 760,
+      "n_heldout": 190,
+      "n_reference_set": 650,
+      "legacy_text_flag_count": 3679,
+      "variant_assays_removed": 3387
+    }
+  },
+  "overlap_craf_vegfr2": {
+    "n_total": 48,
+    "n_strict": 43,
+    "n_scaffolds_strict": 35,
+    "delta_min": -2.9078537767880075,
+    "delta_max": 3.1995723549052038,
+    "delta_sd": 1.4370013594926314
+  }
+}
