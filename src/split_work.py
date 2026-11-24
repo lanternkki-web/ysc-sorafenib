@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Sequence
 
 # เพดานของสัดส่วนความเร็ว กันไม่ให้จำนวนช่องบานปลาย
@@ -222,12 +223,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--names", nargs="*", help="ชื่อเรียกของแต่ละเครื่อง")
     args = ap.parse_args(argv)
 
+    # 🔴 ห้ามสร้างฐานข้อมูลที่นี่เด็ดขาด
+    #
+    # Database.init_schema() สร้างไฟล์ให้เองถ้ายังไม่มี คำสั่งที่เปิดฐานข้อมูล
+    # เพียงเพื่อ "นับงานที่รออยู่" จึงทิ้งไฟล์เปล่าไว้เป็นผลข้างเคียง
+    #
+    # ไฟล์เปล่านั้นจะถูก git add -A กวาดไปด้วย แล้วตอนอีกเครื่อง pull
+    # มันจะไปทับฐานข้อมูลจริงที่มีผลการคำนวณหลายร้อยชั่วโมง
+    # (เกิดขึ้นจริงแล้วเมื่อ 2026-11-24 โชคดีที่ git ปฏิเสธ merge ไว้ทัน)
+    #
+    # คำสั่งที่แค่วางแผนต้องไม่เปลี่ยนแปลงอะไรบนดิสก์เลย
     n_pending: int | None = None
     try:
         config = load_config(args.config)
-        db = Database(config["paths"]["database"], config=config)
-        db.init_schema()
-        n_pending = int(db.pending_count())
+        db_path = Path(config["paths"]["database"])
+        if db_path.exists():
+            db = Database(db_path, config=config)
+            n_pending = int(db.pending_count())
+            db.close()
     except Exception:
         # วางแผนได้แม้ยังไม่มีฐานข้อมูล แค่ไม่มีตัวเลขงานให้ประมาณ
         n_pending = None

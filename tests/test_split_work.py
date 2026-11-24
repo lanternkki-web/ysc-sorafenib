@@ -139,7 +139,43 @@ def test_weights_must_be_positive(weights):
 
 
 # ===========================================================================
-# 5. ต่อเข้ากับ CLI รวม
+# 5. คำสั่งวางแผนต้องไม่สร้างอะไรทิ้งไว้
+# ===========================================================================
+
+def test_planning_never_creates_a_database(tmp_path, base_config, monkeypatch, capsys):
+    """
+    คำสั่งที่แค่ "วางแผน" ต้องไม่สร้างไฟล์ฐานข้อมูลขึ้นมา
+
+    Database.init_schema() สร้างไฟล์ให้เองถ้ายังไม่มี คำสั่งที่เปิดฐานข้อมูล
+    เพียงเพื่อ "นับงานที่รออยู่" จึงทิ้งไฟล์เปล่าไว้เป็นผลข้างเคียง
+
+    ทำไมเรื่องนี้ร้ายแรงกว่าที่เห็น
+    ------------------------------------------------------------------
+    ไฟล์เปล่าที่เกิดขึ้นเองจะถูก `git add -A` กวาดไปด้วย แล้วตอนอีกเครื่อง
+    pull ไฟล์เปล่านั้นจะไป "ทับ" ฐานข้อมูลจริงที่มีผลการคำนวณหลายร้อยชั่วโมง
+
+    เกิดขึ้นจริงแล้วเมื่อ 2026-11-24 — git ปฏิเสธ merge ไว้ทันจึงไม่เสียข้อมูล
+    """
+    import copy
+
+    import yaml
+
+    from src.split_work import main
+
+    cfg = copy.deepcopy(base_config)
+    db_path = tmp_path / "db" / "ysc.sqlite"
+    cfg["paths"]["database"] = str(db_path)
+    cfg_path = tmp_path / "cfg.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+
+    assert main(["--config", str(cfg_path), "--machines", "2"]) == 0
+    capsys.readouterr()
+
+    assert not db_path.exists(), "คำสั่งวางแผนต้องไม่สร้างไฟล์ฐานข้อมูล"
+
+
+# ===========================================================================
+# 6. ต่อเข้ากับ CLI รวม
 # ===========================================================================
 
 def test_cli_knows_split_work_step():

@@ -55,7 +55,9 @@ if errorlevel 1 (
 
 echo.
 echo [2/4] เพิ่มไฟล์ผลการทดลอง
-git add db/ysc.sqlite
+REM -f เพราะ .gitignore กันไฟล์ฐานข้อมูลไว้เป็นค่าเริ่มต้น
+REM การต้องพิมพ์ -f ทำให้การบันทึกผลเป็นการจงใจเสมอ ไม่ใช่เผลอ
+git add -f db/ysc.sqlite
 if exist "data\processed" git add data/processed
 git add VERSION README.md docs
 
