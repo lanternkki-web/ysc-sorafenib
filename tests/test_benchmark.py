@@ -313,3 +313,52 @@ def test_skipped_pairs_really_are_rejected_by_the_docking_code():
                 out_pdbqt="o.pdbqt", center=(0.0, 0.0, 0.0), size=(20.0, 20.0, 20.0),
                 exhaustiveness=8, num_modes=9, energy_range=3.0,
                 seed=42, cpu=threads)
+
+
+# ===========================================================================
+# จำนวน process ที่ควรลองจริง
+# ===========================================================================
+
+def test_process_ladder_covers_physical_and_logical():
+    """
+    ต้องลองทั้งจำนวนคอร์จริงและจำนวนเธรดทั้งหมด
+
+    hyperthreading ให้เธรดเสมือนที่แรงไม่เท่าคอร์จริง บางงานจึงเร็วสุด
+    ที่จำนวนคอร์จริง ไม่ใช่จำนวนเธรด การไม่ลองทั้งสองค่าคือการเดา
+    """
+    from src.benchmark import process_counts_to_try
+
+    counts = process_counts_to_try(logical_threads=8, physical_cores=4)
+    assert 4 in counts and 8 in counts
+
+
+def test_process_ladder_has_something_to_compare():
+    """
+    ต้องมีอย่างน้อยสองค่าเสมอ ไม่งั้นตอบคำถาม "ควรใช้กี่ process" ไม่ได้
+
+    คำสั่งนี้มีไว้เพื่อ *เลือก* ค่าที่ดีที่สุด ถ้าวัดค่าเดียวก็ไม่ได้เลือกอะไร
+    (เป็นข้อบกพร่องจริงที่เจอตอนรันบนเครื่อง 18 เธรด — วัดได้คู่เดียว)
+    """
+    from src.benchmark import process_counts_to_try
+
+    for logical, physical in [(8, 4), (18, 14), (4, 2), (8, 8), (2, 1)]:
+        counts = process_counts_to_try(logical, physical)
+        assert len(counts) >= 2, (logical, physical, counts)
+
+
+@pytest.mark.parametrize("logical,physical", [(8, 4), (18, 14), (16, 8), (4, 4)])
+def test_process_ladder_is_sorted_unique_and_in_range(logical, physical):
+    """ค่าต้องเรียง ไม่ซ้ำ และไม่เกินจำนวนเธรดของเครื่อง"""
+    from src.benchmark import process_counts_to_try
+
+    counts = process_counts_to_try(logical, physical)
+    assert counts == sorted(set(counts))
+    assert all(1 <= c <= logical for c in counts)
+
+
+def test_process_ladder_for_the_two_real_machines():
+    """ตรึงค่าที่จะใช้จริงกับเครื่องสองเครื่องของโครงงานนี้"""
+    from src.benchmark import process_counts_to_try
+
+    assert process_counts_to_try(8, 4) == [2, 4, 8]      # เครื่อง i5
+    assert process_counts_to_try(18, 14) == [7, 14, 18]  # เครื่อง Core Ultra

@@ -100,6 +100,45 @@ def candidate_grid(logical_threads: int) -> list[tuple[int, int]]:
     return pairs
 
 
+def process_counts_to_try(
+    logical_threads: int,
+    physical_cores: int | None = None,
+) -> list[int]:
+    """
+    จำนวน process ที่ควรลองจริง (ทุกค่าใช้เธรดภายใน vina = 1)
+
+    ทำไมไม่ใช้ candidate_grid
+    ------------------------------------------------------------------
+    candidate_grid ทำตามสเปกที่ขอให้ลองทุกคู่ (process x เธรด) ที่คูณกัน
+    เท่ากับจำนวนเธรดของเครื่อง แต่เมื่อ dock บังคับ --cpu 1 เสมอ
+    คู่ที่ใช้ได้จริงจึงเหลือ **คู่เดียว** คือ (จำนวนเธรด, 1)
+
+    วัดค่าเดียวแล้วตอบคำถาม "ควรใช้กี่ process" ไม่ได้ เพราะไม่ได้เลือกอะไร
+    (เจอจริงตอนรันบนเครื่อง 18 เธรด: "วัดจริง 1 คู่")
+
+    ค่าที่เลือกมาลอง
+    ------------------------------------------------------------------
+      ครึ่งหนึ่งของคอร์จริง  — เผื่อกรณีที่งานติดขัดที่หน่วยความจำ ไม่ใช่ CPU
+      จำนวนคอร์จริง         — มักเป็นคำตอบ เพราะ vina ใช้ CPU เต็มที่
+      จำนวนเธรดทั้งหมด      — hyperthreading ช่วยหรือไม่ ขึ้นกับงาน
+
+    สามค่านี้ครอบคำตอบที่เป็นไปได้เกือบทั้งหมดโดยใช้เวลาวัดไม่นานเกินไป
+    """
+    logical = max(1, int(logical_threads))
+    physical = max(1, int(physical_cores if physical_cores else max(1, logical // 2)))
+    physical = min(physical, logical)
+
+    counts = {max(1, physical // 2), physical, logical}
+    ladder = sorted(c for c in counts if 1 <= c <= logical)
+
+    # ต้องมีอย่างน้อยสองค่าเสมอ ไม่งั้นไม่ได้เลือกอะไรเลย
+    if len(ladder) < 2:
+        extra = 2 if logical >= 2 else 1
+        ladder = sorted({1, extra, logical})
+        ladder = [c for c in ladder if 1 <= c <= logical]
+    return ladder
+
+
 def split_grid(
     pairs: Sequence[tuple[int, int]],
 ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
@@ -313,9 +352,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     print("เครื่องนี้: {} คอร์จริง / {} เธรด".format(
         topo["physical_cores"], topo["logical_threads"]))
     grid = candidate_grid(topo["logical_threads"])
-    measurable, skipped = split_grid(grid)
-    print("คู่ที่เป็นไปได้ทั้งหมด {} คู่ — วัดจริง {} คู่ x {} งาน".format(
-        len(grid), len(measurable), len(structure_ids)))
+    _measurable, skipped = split_grid(grid)
+    ladder = process_counts_to_try(topo["logical_threads"], topo["physical_cores"])
+    measurable = [(n, 1) for n in ladder]
+
+    print("จะวัด {} แบบ x {} งาน: {}".format(
+        len(ladder), len(structure_ids),
+        ", ".join("{} process".format(n) for n in ladder)))
     if skipped:
         print("ข้าม {} คู่ที่เธรดภายใน vina > 1 ({}) เพราะ dock บังคับ --cpu 1".format(
             len(skipped),
