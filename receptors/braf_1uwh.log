@@ -1,0 +1,55 @@
+2026-11-09 20:31:41,269 INFO:main.py:265:print_splash_screen:PDB2PQR v3.8.0: biomolecular structure conversion software.
+2026-11-09 20:31:41,284 INFO:main.py:267:print_splash_screen:Please cite:  Jurrus E, et al.  Improvements to the APBS biomolecular solvation software suite.  Protein Sci 27 112-128 (2018).
+2026-11-09 20:31:41,285 INFO:main.py:267:print_splash_screen:Please cite:  Dolinsky TJ, et al.  PDB2PQR: expanding and upgrading automated preparation of biomolecular structures for molecular simulations. Nucleic Acids Res 35 W522-W525 (2007).
+2026-11-09 20:31:41,285 INFO:main.py:808:main_driver:Checking and transforming input arguments.
+2026-11-09 20:31:41,289 INFO:main.py:812:main_driver:Loading topology files.
+2026-11-09 20:31:41,333 INFO:main.py:814:main_driver:Loading molecule: receptors\braf_1uwh_clean.pdb
+2026-11-09 20:31:41,350 INFO:main.py:819:main_driver:Setting up molecule.
+2026-11-09 20:31:41,350 INFO:main.py:451:setup_molecule:Created biomolecule object with 264 residues and 2096 atoms.
+2026-11-09 20:31:41,359 INFO:main.py:823:main_driver:Setting termini states for biomolecule chains.
+2026-11-09 20:31:41,365 WARNING:biomolecule.py:624:update_bonds:Gap in backbone detected between VAL A 599 and LEU A 612!
+2026-11-09 20:31:41,365 INFO:main.py:652:non_trivial:Loading forcefield.
+2026-11-09 20:31:41,367 INFO:main.py:656:non_trivial:Loading hydrogen topology definitions.
+2026-11-09 20:31:41,367 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CG in residue LEU A 612
+2026-11-09 20:31:41,373 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CD1 in residue LEU A 612
+2026-11-09 20:31:41,373 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CD2 in residue LEU A 612
+2026-11-09 20:31:41,373 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom OG in residue SER A 613
+2026-11-09 20:31:41,373 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CG in residue LYS A 722
+2026-11-09 20:31:41,373 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CD in residue LYS A 722
+2026-11-09 20:31:41,374 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CE in residue LYS A 722
+2026-11-09 20:31:41,374 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom NZ in residue LYS A 722
+2026-11-09 20:31:41,374 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CG in residue LEU A 612
+2026-11-09 20:31:41,374 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CD1 in residue LEU A 612
+2026-11-09 20:31:41,374 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CD2 in residue LEU A 612
+2026-11-09 20:31:41,374 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom OG in residue SER A 613
+2026-11-09 20:31:41,374 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CG in residue LYS A 722
+2026-11-09 20:31:41,374 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CD in residue LYS A 722
+2026-11-09 20:31:41,374 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CE in residue LYS A 722
+2026-11-09 20:31:41,374 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom NZ in residue LYS A 722
+2026-11-09 20:31:41,374 INFO:main.py:666:non_trivial:Attempting to repair 8 missing atoms in biomolecule.
+2026-11-09 20:31:41,377 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CG in residue LEU A 612
+2026-11-09 20:31:41,377 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CD1 in residue LEU A 612
+2026-11-09 20:31:41,377 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CD2 in residue LEU A 612
+2026-11-09 20:31:41,377 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom OG in residue SER A 613
+2026-11-09 20:31:41,377 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CG in residue LYS A 722
+2026-11-09 20:31:41,377 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CD in residue LYS A 722
+2026-11-09 20:31:41,377 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom CE in residue LYS A 722
+2026-11-09 20:31:41,377 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom NZ in residue LYS A 722
+2026-11-09 20:31:41,378 INFO:biomolecule.py:1088:repair_heavy:Added atom CG to residue LEU A 612 at coordinates 61.947, 61.719, 65.615
+2026-11-09 20:31:41,378 INFO:biomolecule.py:1088:repair_heavy:Added atom CD1 to residue LEU A 612 at coordinates 61.423, 61.641, 64.178
+2026-11-09 20:31:41,378 INFO:biomolecule.py:1088:repair_heavy:Added atom CD2 to residue LEU A 612 at coordinates 61.294, 62.879, 66.352
+2026-11-09 20:31:41,378 INFO:biomolecule.py:1088:repair_heavy:Added atom OG to residue SER A 613 at coordinates 63.907, 55.668, 67.320
+2026-11-09 20:31:41,379 INFO:biomolecule.py:1088:repair_heavy:Added atom CG to residue LYS A 722 at coordinates 72.652, 18.099, 90.454
+2026-11-09 20:31:41,379 INFO:biomolecule.py:1088:repair_heavy:Added atom CD to residue LYS A 722 at coordinates 73.372, 17.909, 91.774
+2026-11-09 20:31:41,379 INFO:biomolecule.py:1088:repair_heavy:Added atom CE to residue LYS A 722 at coordinates 74.782, 17.394, 91.602
+2026-11-09 20:31:41,379 INFO:biomolecule.py:1088:repair_heavy:Added atom NZ to residue LYS A 722 at coordinates 75.446, 17.225, 92.918
+2026-11-09 20:31:41,379 INFO:main.py:671:non_trivial:Updating disulfide bridges.
+2026-11-09 20:31:41,379 INFO:main.py:674:non_trivial:Debumping biomolecule.
+2026-11-09 20:31:41,412 INFO:main.py:699:non_trivial:Adding hydrogens to biomolecule.
+2026-11-09 20:31:41,587 INFO:main.py:702:non_trivial:Debumping biomolecule (again).
+2026-11-09 20:31:41,761 INFO:main.py:704:non_trivial:Optimizing hydrogen bonds
+2026-11-09 20:31:42,047 INFO:main.py:716:non_trivial:Applying force field to biomolecule states.
+2026-11-09 20:31:42,063 INFO:main.py:763:non_trivial:Regenerating headers.
+2026-11-09 20:31:42,063 INFO:main.py:788:non_trivial:Regenerating PDB lines.
+2026-11-09 20:31:42,078 WARNING:main.py:345:print_pqr:Ignoring 390 header lines in output.
+2026-11-09 20:31:42,110 WARNING:main.py:397:print_pdb:Ignoring 390 header lines in output.
