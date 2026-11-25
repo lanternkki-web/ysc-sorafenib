@@ -54,6 +54,8 @@ STEPS: list[tuple[str, str, str]] = [
     ("add-parent", "src.add_parent", "เติมซอราเฟนิบเข้าไลบรารี เพื่อใช้เป็นจุดอ้างอิงของเกณฑ์"),
     ("rank",       "src.rank_results", "ตอนที่ 8 — จัดอันดับอนุพันธ์จากคะแนน docking จริง"),
     ("complexity", "src.rank",      "ตอนที่ 8 — วัดเวลา Pareto front สองเวอร์ชัน"),
+    ("validation-set", "src.validation_set",
+     "เตรียมชุดตรวจสมมติฐานจากสารที่มี IC50 วัดจริงทั้งสองเป้าหมาย"),
     ("baselines",  "src.baselines", "ตอนที่ 9 — เลือกสารด้วยวิธีเปรียบเทียบ 5 วิธี บนกลุ่มเดียวกัน"),
     ("doctor",     "src.cli",       "ตรวจสภาพแวดล้อมของเครื่องนี้ (รันก่อนเริ่มงานบนเครื่องใหม่)"),
 ]
@@ -288,6 +290,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
 
     if command == "surrogate":
         from .surrogate import main as m
+        return m(list(rest))
+
+    if command == "validation-set":
+        from .validation_set import main as m
         return m(list(rest))
 
     if command == "baselines":

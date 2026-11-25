@@ -327,3 +327,95 @@ def test_error_says_not_docked_when_molecule_exists_without_scores(
     msg = str(exc.value)
     assert "มีซอราเฟนิบในฐานข้อมูลแล้ว" in msg
     assert "ยังไม่มีคะแนน docking" in msg
+
+
+# ===========================================================================
+# 🔴 สารชุดตรวจสมมติฐานต้องไม่ปนเข้าผลการจัดอันดับ
+#
+# สารกลุ่ม source='validation' คือยาที่มีอยู่แล้วและมีฤทธิ์วัดจริง
+# ใช้เป็นเกณฑ์กลางในตอนที่ 10 เท่านั้น
+#
+# ถ้าหลุดเข้าไปเป็น "ผู้สมัคร" ตารางอันดับจะกลายเป็นว่าเรา "ค้นพบ"
+# ยาที่คนอื่นค้นพบไปแล้ว ซึ่งไม่ใช่ผลงานของโครงงานนี้ และถ้ามันติด
+# อันดับต้น ๆ (ซึ่งมีโอกาสสูง เพราะเป็นยาที่ถูกปรับให้ดีมาแล้ว)
+# ตัวเลขทั้งตารางจะเข้าใจผิดได้ทันที
+# ===========================================================================
+
+def test_validation_compounds_are_not_ranked_as_candidates(
+        tmp_path, base_config):
+    """🔴 สาร validation ต้องไม่โผล่ในตารางอันดับ"""
+    db, cfg = _setup_db(
+        tmp_path, base_config,
+        craf_scores={CANDIDATES[0]: -11.0, SORAFENIB: -10.0},
+        vegfr2_scores={CANDIDATES[0]: -6.0, SORAFENIB: -9.0})
+    try:
+        from src.standardize import standardize_smiles
+        std = standardize_smiles(CANDIDATES[1], cfg)
+        mol_id = db.add_molecule(smiles=std.smiles, inchikey=std.inchikey,
+                                 source="validation")
+        st_id = db.add_structure(molecule_id=mol_id, protonation_state="pH7.4_s0",
+                                 smiles=std.smiles, inchikey=std.inchikey)
+        run_id = db.start_run(command="test")
+        for receptor, affinity in (("craf_model", -13.0),
+                                   ("vegfr2_4asd", -4.0)):
+            rec_id = db.conn.execute(
+                "SELECT id FROM receptors WHERE name = ?", (receptor,)
+            ).fetchone()["id"]
+            job_id, _ = db.enqueue_job(
+                structure_id=st_id, receptor_id=rec_id,
+                exhaustiveness=8, seed=42, vina_version="1.2.7")
+            db.complete_job(job_id=job_id, run_id=run_id, affinity=affinity,
+                            wall_seconds=1.0, cpu_seconds=1.0,
+                            vina_version="1.2.7")
+
+        rows, _report = build_ranking(db, cfg)
+    finally:
+        db.close()
+
+    assert std.inchikey not in {r["inchikey"] for r in rows}, (
+        "สาร validation หลุดเข้าตารางอันดับ — จะกลายเป็นว่าเราค้นพบยาที่มีอยู่แล้ว")
+
+
+def test_validation_compounds_do_not_change_the_percentile_scale(
+        tmp_path, base_config):
+    """
+    🔴 สเกลเปอร์เซ็นไทล์ต้องมาจากสารอ้างอิงเท่านั้น
+
+    ถ้าสาร validation ถูกนับเข้าสเกลด้วย เราจะสร้างสเกลจากสารชุดเดียวกับ
+    ที่จะใช้ทดสอบ แล้วผลการตรวจสอบในตอนที่ 10 จะดูดีเกินจริง
+    """
+    from src.standardize import standardize_smiles
+
+    def percentile_of_sorafenib(with_validation):
+        db, cfg = _setup_db(
+            tmp_path / ("b" if with_validation else "a"), base_config,
+            craf_scores={CANDIDATES[0]: -11.0, SORAFENIB: -10.0},
+            vegfr2_scores={CANDIDATES[0]: -6.0, SORAFENIB: -9.0})
+        try:
+            if with_validation:
+                std = standardize_smiles(CANDIDATES[1], cfg)
+                mol_id = db.add_molecule(smiles=std.smiles,
+                                         inchikey=std.inchikey,
+                                         source="validation")
+                st_id = db.add_structure(
+                    molecule_id=mol_id, protonation_state="pH7.4_s0",
+                    smiles=std.smiles, inchikey=std.inchikey)
+                run_id = db.start_run(command="test")
+                for receptor, affinity in (("craf_model", -14.0),
+                                           ("vegfr2_4asd", -14.0)):
+                    rec_id = db.conn.execute(
+                        "SELECT id FROM receptors WHERE name = ?", (receptor,)
+                    ).fetchone()["id"]
+                    job_id, _ = db.enqueue_job(
+                        structure_id=st_id, receptor_id=rec_id,
+                        exhaustiveness=8, seed=42, vina_version="1.2.7")
+                    db.complete_job(job_id=job_id, run_id=run_id,
+                                    affinity=affinity, wall_seconds=1.0,
+                                    cpu_seconds=1.0, vina_version="1.2.7")
+            _rows, report = build_ranking(db, cfg)
+            return (report.sorafenib_percentile_craf,
+                    report.sorafenib_percentile_vegfr2)
+        finally:
+            db.close()
+
+    assert percentile_of_sorafenib(False) == percentile_of_sorafenib(True)

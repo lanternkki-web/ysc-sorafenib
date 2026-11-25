@@ -199,17 +199,25 @@ def build_ranking(db, config: Mapping[str, Any]) -> tuple[list[dict], RankingRep
             .format(len(ref_craf), len(ref_vegfr2)))
 
     # ---- ผู้สมัคร: ไม่ใช่สารอ้างอิง และต้องมีคะแนนครบทั้งสองเป้าหมาย ----
+    # 🔴 สองกลุ่มนี้ไม่ใช่ผู้สมัคร และเหตุผลต่างกัน
+    #   reference  = ใช้สร้างสเกลเปอร์เซ็นไทล์ ถ้านับเป็นผู้สมัครด้วย
+    #                จะกลายเป็นวัดตัวเองด้วยสเกลที่ตัวเองสร้าง
+    #   validation = ยาที่มีอยู่แล้วและมีฤทธิ์วัดจริง ใช้เป็นเกณฑ์กลางในตอนที่ 10
+    #                ถ้านับเป็นผู้สมัคร ตารางอันดับจะกลายเป็นว่าเรา "ค้นพบ"
+    #                ยาที่คนอื่นค้นพบไปแล้ว ซึ่งไม่ใช่ผลงานของโครงงานนี้
+    NON_CANDIDATE = {"reference", "validation"}
+
     candidate_ids = [
         mid for mid, v in craf.items()
-        if v["source"] != "reference" and mid in vegfr2
+        if v["source"] not in NON_CANDIDATE and mid in vegfr2
     ]
     incomplete = [
         mid for mid, v in craf.items()
-        if v["source"] != "reference" and mid not in vegfr2
+        if v["source"] not in NON_CANDIDATE and mid not in vegfr2
     ]
     incomplete += [
         mid for mid, v in vegfr2.items()
-        if v["source"] != "reference" and mid not in craf
+        if v["source"] not in NON_CANDIDATE and mid not in craf
     ]
     report.n_missing_a_target = len(set(incomplete))
     candidate_ids.sort()
