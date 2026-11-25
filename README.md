@@ -54,7 +54,7 @@ conda activate ysc
 ```
 
 ```
-conda install -y -c conda-forge rdkit=2026.09.1 gemmi numpy scipy pandas scikit-learn
+conda install -y -c conda-forge rdkit=2026.09.1 gemmi numpy scipy pandas scikit-learn matplotlib
 ```
 
 ```
@@ -85,7 +85,7 @@ python -m src.cli doctor
 python -m pytest -q
 ```
 
-ผลลัพธ์ที่ถูกต้องคือ `609 passed`
+ผลลัพธ์ที่ถูกต้องคือ `630 passed`
 
 ---
 
