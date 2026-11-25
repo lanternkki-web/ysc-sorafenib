@@ -322,3 +322,58 @@ def test_cli_knows_merge_db_step():
     from src.cli import STEPS
     names = {name for name, _module, _desc in STEPS}
     assert "merge-db" in names
+
+
+# ===========================================================================
+# แยก "ข้อมูลร่วมที่คัดลอกมาก่อนเริ่ม" ออกจาก "การทำงานซ้ำจริง"
+# ===========================================================================
+
+def test_shared_baseline_is_not_reported_as_wasted_work(tmp_path, base_config):
+    """
+    คะแนนที่ทั้งสองเครื่องมีเหมือนกันเพราะคัดลอกฐานข้อมูลมาก่อนเริ่ม
+    ต้องไม่ถูกรายงานว่าเป็น "งานที่ทำซ้ำกัน เสียเวลาเครื่องฟรี"
+
+    ทำไมเรื่องนี้สำคัญ
+    ------------------------------------------------------------------
+    วิธีใช้งานสองเครื่องคือคัดลอกฐานข้อมูลที่มีคะแนนเดิมอยู่แล้วไปอีกเครื่อง
+    คะแนนชุดเดิมจึงปรากฏในทั้งสองไฟล์โดยธรรมชาติ ไม่มีใคร dock ซ้ำเลย
+
+    ถ้ารายงานว่าเป็นการทำงานซ้ำ ผู้ใช้จะเข้าใจว่าเสียเวลาเครื่องไปหลายร้อย
+    ชั่วโมงโดยเปล่าประโยชน์ แล้วอาจเขียนตัวเลขผิดลงในรายงานโครงงาน
+
+    แยกด้วย run_uuid: คะแนนที่มาจาก run เดียวกันคือข้อมูลร่วมที่คัดลอกมา
+    ส่วนคะแนนที่มาจากคนละ run คือการคำนวณสองครั้งจริง
+    """
+    queue = _make_queue(tmp_path, base_config, n_jobs=6)
+    db_a = _copy_as(queue, "a.sqlite")
+
+    # ให้ a มีคะแนนก่อน แล้วค่อยคัดลอกไปเป็น b — จำลองการแจกฐานข้อมูลให้อีกเครื่อง
+    _score_shard(db_a, base_config, shard=0, of=1, worker_id="A", affinity=-9.0)
+    db_b = _copy_as(db_a, "b.sqlite")
+
+    report = merge_databases([db_a, db_b], out=tmp_path / "merged.sqlite")
+
+    assert report.is_consistent
+    assert report.shared_baseline == 6, "คะแนนที่คัดลอกมาต้องนับเป็นข้อมูลร่วม"
+    assert sum(report.overlap.values()) == 0, "และต้องไม่นับเป็นการทำงานซ้ำ"
+
+
+def test_real_duplicated_work_is_still_reported(tmp_path, base_config):
+    """
+    ถ้าสองเครื่อง dock งานเดียวกันจริง ๆ ต้องยังรายงานว่าเสียเวลาซ้ำ
+
+    คู่กับเทสต์บน — การแยกสองกรณีต้องไม่กลบกรณีที่ควรเตือนจริง
+    เพราะงานที่ทับซ้อนเยอะผิดปกติคือสัญญาณว่าการแบ่ง shard มีบั๊ก
+    """
+    queue = _make_queue(tmp_path, base_config, n_jobs=4)
+    db_a = _copy_as(queue, "a.sqlite")
+    db_b = _copy_as(queue, "b.sqlite")
+
+    # สองเครื่องต่างคนต่าง dock งานชุดเดียวกัน = คนละ run
+    _score_shard(db_a, base_config, shard=0, of=1, worker_id="A", affinity=-9.0)
+    _score_shard(db_b, base_config, shard=0, of=1, worker_id="B", affinity=-9.0)
+
+    report = merge_databases([db_a, db_b], out=tmp_path / "merged.sqlite")
+
+    assert report.shared_baseline == 0
+    assert sum(report.overlap.values()) == 4, "ทำซ้ำจริงต้องยังถูกรายงาน"

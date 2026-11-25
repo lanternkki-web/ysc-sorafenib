@@ -75,6 +75,7 @@ class DbMergeReport:
     scored_jobs: int = 0
     missing_jobs: int = 0
     overlap: dict[str, int] = field(default_factory=dict)
+    shared_baseline: int = 0
     conflicts: list[ScoreConflict] = field(default_factory=list)
     queue_mismatch: list[str] = field(default_factory=list)
     config_mismatch: list[str] = field(default_factory=list)
@@ -97,10 +98,19 @@ class DbMergeReport:
             "  {:<44} {:>8,}".format("งานที่ยังไม่มีใครทำ", self.missing_jobs),
         ]
 
+        if self.shared_baseline:
+            lines += [
+                "",
+                "  {:<44} {:>8,} งาน".format(
+                    "คะแนนเดิมที่ทุกเครื่องมีอยู่ก่อนเริ่ม", self.shared_baseline),
+                "    (มาจากการคัดลอกฐานข้อมูลไปตั้งต้น ไม่ใช่การ dock ซ้ำ)",
+            ]
+
         if self.overlap:
-            lines += ["", "งานที่ทำซ้ำกันระหว่างเครื่อง (เสียเวลาเครื่องฟรี):"]
+            lines += ["", "🔴 งานที่ถูก dock ซ้ำจริงระหว่างเครื่อง (เสียเวลาเครื่องฟรี):"]
             for pair, n in sorted(self.overlap.items()):
                 lines.append("  {:<44} {:>8,} งาน".format(pair, n))
+            lines.append("    ถ้าตัวเลขนี้เยอะผิดปกติ แปลว่าการแบ่ง shard มีบั๊ก")
 
         lines.append("")
         if self.queue_mismatch:
@@ -166,9 +176,10 @@ def read_scores(con: sqlite3.Connection) -> dict[str, sqlite3.Row]:
     """คืน cache_key -> แถวคะแนน (รวมคอลัมน์ของ scores ทั้งหมด)"""
     rows = con.execute(
         """
-        SELECT j.cache_key AS cache_key, s.*
+        SELECT j.cache_key AS cache_key, r.run_uuid AS run_uuid, s.*
           FROM scores s
           JOIN jobs j ON j.id = s.job_id
+          JOIN runs r ON r.id = s.run_id
         """
     ).fetchall()
     return {r["cache_key"]: r for r in rows}
@@ -294,9 +305,11 @@ def merge_databases(
 
     # -- หาคะแนนของแต่ละงาน และตรวจว่าเครื่องที่ทำงานเดียวกันได้ค่าตรงกันไหม --
     per_key: dict[str, dict[str, float]] = {}
+    per_key_run: dict[str, dict[str, str]] = {}
     for label, by_key in scores.items():
         for cache_key, row in by_key.items():
             per_key.setdefault(cache_key, {})[label] = float(row["affinity"])
+            per_key_run.setdefault(cache_key, {})[label] = row["run_uuid"]
 
     for cache_key, values in per_key.items():
         if len(values) < 2:
@@ -304,6 +317,20 @@ def merge_databases(
         spread = max(values.values()) - min(values.values())
         if spread > tolerance:
             report.conflicts.append(ScoreConflict(cache_key, dict(values), spread))
+        # 🔴 แยก "ข้อมูลร่วมที่คัดลอกมาก่อนเริ่ม" ออกจาก "การคำนวณซ้ำจริง"
+        #
+        # วิธีใช้งานสองเครื่องคือคัดลอกฐานข้อมูลที่มีคะแนนเดิมอยู่แล้วไปอีกเครื่อง
+        # คะแนนชุดเดิมจึงอยู่ในทั้งสองไฟล์โดยธรรมชาติ ไม่มีใคร dock ซ้ำเลย
+        #
+        # ถ้านับรวมเป็น "งานที่ทำซ้ำ เสียเวลาเครื่องฟรี" ผู้ใช้จะเข้าใจว่า
+        # เสียเวลาไปหลายร้อยชั่วโมงเปล่า ๆ แล้วเขียนตัวเลขผิดลงรายงาน
+        #
+        # run_uuid แยกสองกรณีนี้ได้ตรง ๆ: คะแนนจาก run เดียวกันคือข้อมูลร่วม
+        # ที่คัดลอกมา ส่วนคะแนนจากคนละ run คือการคำนวณสองครั้งจริง
+        runs_here = set(per_key_run.get(cache_key, {}).values())
+        if len(runs_here) <= 1:
+            report.shared_baseline += 1
+            continue
         key = " + ".join(sorted(Path(lbl).name for lbl in values))
         report.overlap[key] = report.overlap.get(key, 0) + 1
 
