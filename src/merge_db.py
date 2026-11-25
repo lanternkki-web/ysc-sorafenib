@@ -176,7 +176,8 @@ def read_scores(con: sqlite3.Connection) -> dict[str, sqlite3.Row]:
     """คืน cache_key -> แถวคะแนน (รวมคอลัมน์ของ scores ทั้งหมด)"""
     rows = con.execute(
         """
-        SELECT j.cache_key AS cache_key, r.run_uuid AS run_uuid, s.*
+        SELECT j.cache_key AS cache_key, r.run_uuid AS run_uuid,
+               r.command AS run_command, s.*
           FROM scores s
           JOIN jobs j ON j.id = s.job_id
           JOIN runs r ON r.id = s.run_id
@@ -306,10 +307,13 @@ def merge_databases(
     # -- หาคะแนนของแต่ละงาน และตรวจว่าเครื่องที่ทำงานเดียวกันได้ค่าตรงกันไหม --
     per_key: dict[str, dict[str, float]] = {}
     per_key_run: dict[str, dict[str, str]] = {}
+    per_key_cmd: dict[str, dict[str, str]] = {}
     for label, by_key in scores.items():
         for cache_key, row in by_key.items():
             per_key.setdefault(cache_key, {})[label] = float(row["affinity"])
             per_key_run.setdefault(cache_key, {})[label] = row["run_uuid"]
+            per_key_cmd.setdefault(cache_key, {})[label] = (
+                row["run_command"] or "")
 
     for cache_key, values in per_key.items():
         if len(values) < 2:
@@ -328,7 +332,22 @@ def merge_databases(
         # run_uuid แยกสองกรณีนี้ได้ตรง ๆ: คะแนนจาก run เดียวกันคือข้อมูลร่วม
         # ที่คัดลอกมา ส่วนคะแนนจากคนละ run คือการคำนวณสองครั้งจริง
         runs_here = set(per_key_run.get(cache_key, {}).values())
-        if len(runs_here) <= 1:
+
+        # 🔴 run_uuid อย่างเดียวยังไม่พอ
+        #
+        # ถ้าสองเครื่องต่างคนต่าง import ผล results.csv ไฟล์เดียวกันเข้ามา
+        # run_uuid จะคนละตัว (เพราะเป็นคนละการนำเข้า) แต่ **ไม่มีใคร dock ซ้ำเลย**
+        # คะแนนชุดนั้นมาจากการคำนวณครั้งเดียวที่ถูกคัดลอกเข้าสองฐานข้อมูล
+        #
+        # ถ้านับเป็น "เสียเวลาเครื่องฟรี" ผู้ใช้จะเขียนลงรายงานว่าเสียเวลา
+        # ไปหลายพันงานทั้งที่ไม่ได้เสีย ซึ่งเป็นความผิดพลาดแบบเดียวกับที่
+        # การแยก shared_baseline ตั้งใจจะกันไว้ตั้งแต่แรก
+        #
+        # runs.command บอกได้ตรง ๆ ว่า run นั้นเป็นการนำเข้าหรือการ dock
+        cmds = per_key_cmd.get(cache_key, {})
+        from_import = any(c.startswith("import-legacy") for c in cmds.values())
+
+        if len(runs_here) <= 1 or from_import:
             report.shared_baseline += 1
             continue
         key = " + ".join(sorted(Path(lbl).name for lbl in values))

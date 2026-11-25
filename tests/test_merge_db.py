@@ -377,3 +377,101 @@ def test_real_duplicated_work_is_still_reported(tmp_path, base_config):
 
     assert report.shared_baseline == 0
     assert sum(report.overlap.values()) == 4, "ทำซ้ำจริงต้องยังถูกรายงาน"
+
+
+# ===========================================================================
+# 🔴 ผลที่ "นำเข้า" มาจากไฟล์เดียวกัน ไม่ใช่การ dock ซ้ำ
+#
+# เหตุที่เกิดจริง 25 พ.ย. 2026: สองเครื่องต่างคนต่าง import ผล docking
+# รุ่นเก่า (results.csv ไฟล์เดียวกัน) เข้าฐานข้อมูลของตัวเอง
+# merge-db รายงานว่า "ทำซ้ำกันระหว่างเครื่อง (เสียเวลาเครื่องฟรี) 6,611 งาน"
+#
+# ซึ่งผิด เพราะคะแนนชุดนั้นมาจากการคำนวณครั้งเดียว ที่ถูกคัดลอกเข้าสองที่
+# ไม่มีเครื่องไหนเสียเวลาเลยสักวินาที
+#
+# ถ้าไม่แก้ ตัวเลข "เสียเวลาไปกี่งาน" ในรายงานจะผิดเป็นพันงาน
+# ซึ่งเป็นความผิดพลาดแบบเดียวกับที่ shared_baseline ตั้งใจกันไว้แต่แรก
+# run_uuid อย่างเดียวแยกไม่ออก เพราะการนำเข้าสองครั้งคือสอง run คนละ uuid
+# ===========================================================================
+
+def _import_scores(path: Path, base_config: dict, worker_id: str,
+                   affinity: float = -9.0) -> list[str]:
+    """
+    จำลองการ import ผลรุ่นเก่าเข้าฐานข้อมูล
+
+    จุดสำคัญคือ command ขึ้นต้นด้วย 'import-legacy' เหมือนของจริง
+    และแต่ละเครื่องมี run_uuid ของตัวเอง (เพราะเป็นคนละการนำเข้า)
+    """
+    cfg = copy.deepcopy(base_config)
+    db = Database(path, config=cfg, worker_id=worker_id)
+    run_id = db.start_run(
+        command="import-legacy sources=C:\\YSC\\results\\craf")
+    done: list[str] = []
+    while True:
+        job = db.claim_job(shard=0, of=1)
+        if job is None:
+            break
+        db.complete_job(
+            job_id=int(job["id"]), run_id=run_id, affinity=affinity,
+            wall_seconds=1.0, cpu_seconds=1.0, vina_version="1.2.7",
+        )
+        done.append(job["cache_key"])
+    db.finish_run(run_id)
+    db.close()
+    return done
+
+
+def test_imported_scores_are_not_counted_as_duplicated_work(tmp_path, base_config):
+    """
+    🔴 สองเครื่อง import ผลชุดเดียวกัน -> ต้องไม่ถือว่าเสียเวลาเครื่องฟรี
+
+    run_uuid ต่างกัน (คนละการนำเข้า) แต่ runs.command บอกว่าเป็นการนำเข้า
+    ไม่ใช่การ dock จึงแยกสองกรณีนี้ออกจากกันได้
+    """
+    src = _make_queue(tmp_path, base_config, n_jobs=6)
+    a = _copy_as(src, "a.sqlite")
+    b = _copy_as(src, "b.sqlite")
+
+    keys_a = _import_scores(a, base_config, worker_id="A")
+    keys_b = _import_scores(b, base_config, worker_id="B")
+    assert set(keys_a) == set(keys_b), "ทั้งสองเครื่องนำเข้าชุดเดียวกัน"
+
+    report = merge_databases([a, b], out=None)
+    assert report.shared_baseline == 6
+    assert report.overlap == {}, (
+        "ผลที่นำเข้ามาจากแหล่งเดียวกันต้องไม่ถูกนับเป็นการ dock ซ้ำ")
+
+
+def test_real_duplicate_docking_is_still_reported_after_the_fix(
+        tmp_path, base_config):
+    """
+    ต้องไม่แก้จนกลบกรณีจริง — ถ้าสองเครื่อง dock งานเดียวกันจริง
+    (command เป็น worker run ไม่ใช่ import) ยังต้องรายงานว่าเสียเวลา
+    """
+    src = _make_queue(tmp_path, base_config, n_jobs=4)
+    a = _copy_as(src, "a2.sqlite")
+    b = _copy_as(src, "b2.sqlite")
+
+    _score_shard(a, base_config, shard=0, of=1, worker_id="A")
+    _score_shard(b, base_config, shard=0, of=1, worker_id="B")
+
+    report = merge_databases([a, b], out=None)
+    assert report.shared_baseline == 0
+    assert sum(report.overlap.values()) == 4
+
+
+def test_mixed_import_and_real_docking(tmp_path, base_config):
+    """
+    กรณีจริงของโครงงาน: ไลบรารีมาจากการนำเข้า ส่วนสารอ้างอิง dock เอง
+    ทั้งสองอย่างต้องถูกนับคนละหมวด
+    """
+    src = _make_queue(tmp_path, base_config, n_jobs=6)
+    a = _copy_as(src, "a3.sqlite")
+
+    # นำเข้าฝั่ง A ทั้งหมด แล้วคัดลอกไปเป็นเครื่อง B
+    _import_scores(a, base_config, worker_id="A")
+    b = _copy_as(a, "b3.sqlite")
+
+    report = merge_databases([a, b], out=None)
+    assert report.overlap == {}
+    assert report.shared_baseline == 6
