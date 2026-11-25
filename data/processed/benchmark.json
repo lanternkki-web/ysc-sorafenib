@@ -1,0 +1,49 @@
+{
+  "topology": {
+    "physical_cores": 4,
+    "logical_threads": 8
+  },
+  "n_jobs_per_combo": 8,
+  "rows": [
+    {
+      "n_processes": 8,
+      "n_threads_per_job": 1,
+      "n_jobs": 8,
+      "wall_seconds": 254.80664620001335,
+      "cpu_seconds": 1736.640625,
+      "jobs_per_hour": 113.0,
+      "seconds_per_job": 31.85,
+      "reproducible": true
+    },
+    {
+      "n_processes": 4,
+      "n_threads_per_job": 1,
+      "n_jobs": 8,
+      "wall_seconds": 291.18886080000084,
+      "cpu_seconds": 1121.921875,
+      "jobs_per_hour": 98.9,
+      "seconds_per_job": 36.4,
+      "reproducible": true
+    },
+    {
+      "n_processes": 2,
+      "n_threads_per_job": 1,
+      "n_jobs": 8,
+      "wall_seconds": 407.8505240000086,
+      "cpu_seconds": 805.84375,
+      "jobs_per_hour": 70.6,
+      "seconds_per_job": 50.98,
+      "reproducible": true
+    }
+  ],
+  "recommended": {
+    "n_processes": 8,
+    "n_threads_per_job": 1,
+    "n_jobs": 8,
+    "wall_seconds": 254.80664620001335,
+    "cpu_seconds": 1736.640625,
+    "jobs_per_hour": 113.0,
+    "seconds_per_job": 31.85,
+    "reproducible": true
+  }
+}
