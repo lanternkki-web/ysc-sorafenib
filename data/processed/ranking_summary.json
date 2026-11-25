@@ -1,0 +1,17 @@
+{
+  "n_reference_craf": 649,
+  "n_reference_vegfr2": 641,
+  "n_candidates": 3323,
+  "n_missing_a_target": 0,
+  "n_passing": 177,
+  "front_size": 4,
+  "hypervolume": 1683.6895355629324,
+  "sorafenib_found": true,
+  "sorafenib_percentile_craf": 61.40215716486903,
+  "sorafenib_percentile_vegfr2": 91.26365054602184,
+  "receptor_craf": "craf_model",
+  "receptor_vegfr2": "vegfr2_4asd",
+  "written": [
+    "data\\processed\\ranking.csv"
+  ]
+}
