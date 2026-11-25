@@ -58,6 +58,7 @@ STEPS: list[tuple[str, str, str]] = [
      "เตรียมชุดตรวจสมมติฐานจากสารที่มี IC50 วัดจริงทั้งสองเป้าหมาย"),
     ("baselines",  "src.baselines", "ตอนที่ 9 — เลือกสารด้วยวิธีเปรียบเทียบ 5 วิธี บนกลุ่มเดียวกัน"),
     ("evaluate",   "src.evaluate",  "ตอนที่ 10 — ตัดสินด้วยเกณฑ์จากข้างนอก (ฤทธิ์จริง + CRR)"),
+    ("mmp",        "src.mmp",       "ตอนที่ 11 — การแทนที่หมู่ไหนทำให้เลือกจำเพาะดีขึ้น"),
     ("doctor",     "src.cli",       "ตรวจสภาพแวดล้อมของเครื่องนี้ (รันก่อนเริ่มงานบนเครื่องใหม่)"),
 ]
 
@@ -295,6 +296,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
 
     if command == "validation-set":
         from .validation_set import main as m
+        return m(list(rest))
+
+    if command == "mmp":
+        from .mmp import main as m
         return m(list(rest))
 
     if command == "evaluate":
