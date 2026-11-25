@@ -788,6 +788,47 @@ class Database:
             params += [int(of), int(shard)]
         return int(self.conn.execute(sql, params).fetchone()["n"])
 
+    def failed_jobs(self, limit: int = 10) -> list[dict]:
+        """
+        รายละเอียดงานที่ล้มเหลว พร้อมเหตุผลที่บันทึกไว้
+
+        ตอบคำถามว่า "failed 2 คืออะไร" ซึ่งเป็นคำถามแรกที่ทุกคนถาม
+        และเดิมตอบไม่ได้เลยจากบรรทัดคำสั่ง ต้องเปิด SQLite เองเท่านั้น
+        """
+        rows = self.conn.execute(
+            """
+            SELECT m.source          AS source,
+                   m.inchikey        AS inchikey,
+                   rc.name           AS receptor,
+                   j.attempts        AS attempts,
+                   j.last_error      AS last_error
+            FROM jobs j
+            JOIN receptors rc   ON rc.id = j.receptor_id
+            LEFT JOIN structures st ON st.id = j.structure_id
+            LEFT JOIN molecules m   ON m.id = st.molecule_id
+            WHERE j.status = 'failed'
+            ORDER BY j.id
+            LIMIT ?
+            """, (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def failure_reasons(self) -> list[tuple[str, int]]:
+        """
+        นับงานที่ล้มเหลวแยกตามสาเหตุ
+
+        จัดกลุ่มด้วยคำขึ้นต้นของข้อความ เพราะข้อความเต็มมักมีชื่อไฟล์หรือ
+        เลขเฉพาะของงานนั้นติดมาด้วย ถ้าจัดกลุ่มด้วยข้อความเต็มจะได้
+        หนึ่งกลุ่มต่อหนึ่งงาน ซึ่งไม่ช่วยให้เห็นภาพรวมเลย
+        """
+        rows = self.conn.execute(
+            "SELECT last_error FROM jobs WHERE status = 'failed'").fetchall()
+        counter: dict[str, int] = {}
+        for r in rows:
+            msg = (r["last_error"] or "(ไม่ได้บันทึกเหตุผล)").strip()
+            key = msg.split(":")[0][:60] if ":" in msg else msg[:60]
+            counter[key] = counter.get(key, 0) + 1
+        return sorted(counter.items(), key=lambda kv: -kv[1])
+
     def compute_cost_summary(self, run_id: int | None = None) -> dict[str, float]:
         """
         รวมต้นทุนการคำนวณ — ตัวเลขชุดนี้เอาไปทำกราฟ speedup ได้ตรง ๆ

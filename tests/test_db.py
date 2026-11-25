@@ -582,3 +582,89 @@ def test_distinct_protonation_states_get_separate_jobs(make_db):
     assert c1 and c2
     assert job1 != job2
     assert db.conn.execute("SELECT COUNT(*) AS n FROM jobs").fetchone()["n"] == 2
+
+
+# ===========================================================================
+# 🔴 งานที่ล้มเหลวต้องบอกได้ว่าล้มเพราะอะไร
+#
+# เหตุที่เกิดจริง 25 พ.ย. 2026: status ขึ้น "failed 2" แล้วจบแค่นั้น
+# ผู้ใช้ถามว่าจะดูรายละเอียดยังไง — คำตอบคือดูไม่ได้เลยจากบรรทัดคำสั่ง
+# ต้องเปิด SQLite เองเท่านั้น ทั้งที่เหตุผลถูกบันทึกใน jobs.last_error อยู่แล้ว
+#
+# เรื่องนี้สำคัญเพราะสองสาเหตุนี้ต้องทำคนละอย่างกันโดยสิ้นเชิง:
+#   timeout            -> ไม่เป็นไร บันทึกลงตารางการสูญเสียแล้วเดินต่อ
+#   ไม่พบไฟล์ ligand   -> ตั้งค่าผิด ต้องหยุดแก้ก่อน ไม่งั้นงานที่เหลือพังหมด
+# ถ้าเห็นแค่ตัวเลข แยกสองกรณีนี้ไม่ออก
+# ===========================================================================
+
+def _fail_jobs(db, reasons):
+    """ทำให้งานที่ยังไม่ทำกลายเป็นล้มเหลว พร้อมเหตุผลที่กำหนด"""
+    ids = [r["id"] for r in db.conn.execute(
+        "SELECT id FROM jobs WHERE status='pending' ORDER BY id LIMIT ?",
+        (len(reasons),))]
+    assert len(ids) == len(reasons), "มีงานไม่พอให้ทำให้ล้มเหลว"
+    for job_id, reason in zip(ids, reasons):
+        db.conn.execute(
+            "UPDATE jobs SET status='failed', attempts=3, last_error=? WHERE id=?",
+            (reason, job_id))
+    db.conn.commit()
+    return ids
+
+
+def test_failed_jobs_returns_the_recorded_reason(make_db):
+    db = make_db()
+    seed_jobs(db, 5)
+    _fail_jobs(db, ["timeout: vina ไม่จบภายใน 900 วินาที"])
+
+    rows = db.failed_jobs()
+    assert len(rows) == 1
+    assert "timeout" in rows[0]["last_error"]
+    assert rows[0]["attempts"] == 3
+    assert rows[0]["receptor"], "ต้องบอกด้วยว่าล้มที่ receptor ไหน"
+
+
+def test_failed_jobs_is_empty_when_nothing_failed(make_db):
+    db = make_db()
+    seed_jobs(db, 3)
+    assert db.failed_jobs() == []
+
+
+def test_failed_jobs_respects_limit(make_db):
+    db = make_db()
+    seed_jobs(db, 10)
+    _fail_jobs(db, ["timeout"] * 6)
+    assert len(db.failed_jobs(limit=2)) == 2
+    assert len(db.failed_jobs(limit=99)) == 6
+
+
+def test_failure_reasons_groups_by_cause_not_by_job(make_db):
+    """
+    🔴 ต้องจัดกลุ่มตามสาเหตุ ไม่ใช่ตามข้อความเต็ม
+
+    ข้อความเต็มมักมีชื่อไฟล์เฉพาะของงานนั้นติดมาด้วย ถ้าจัดกลุ่มด้วย
+    ข้อความเต็มจะได้หนึ่งกลุ่มต่อหนึ่งงาน ซึ่งไม่ช่วยให้เห็นภาพรวมเลย
+    """
+    db = make_db()
+    seed_jobs(db, 10)
+    _fail_jobs(db, [
+        "timeout: vina ไม่จบภายใน 900 วินาที",
+        "timeout: vina ไม่จบภายใน 900 วินาที",
+        "timeout: vina ไม่จบภายใน 900 วินาที",
+        "ไม่พบไฟล์ ligand: ligands/pdbqt_ref/CHEMBL1.pdbqt",
+        "ไม่พบไฟล์ ligand: ligands/pdbqt_ref/CHEMBL2.pdbqt",
+    ])
+    reasons = db.failure_reasons()
+    assert len(reasons) == 2, "ชื่อไฟล์ต่างกันต้องไม่กลายเป็นคนละกลุ่ม"
+    assert reasons[0] == ("timeout", 3)          # เรียงจากมากไปน้อย
+    assert reasons[1][1] == 2
+
+
+def test_failure_reasons_handles_missing_message(make_db):
+    db = make_db()
+    seed_jobs(db, 3)
+    job_id = db.conn.execute(
+        "SELECT id FROM jobs WHERE status='pending' LIMIT 1").fetchone()["id"]
+    db.conn.execute(
+        "UPDATE jobs SET status='failed', last_error=NULL WHERE id=?", (job_id,))
+    db.conn.commit()
+    assert db.failure_reasons() == [("(ไม่ได้บันทึกเหตุผล)", 1)]

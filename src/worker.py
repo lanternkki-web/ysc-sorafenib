@@ -444,6 +444,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_run.add_argument("--quiet", action="store_true")
 
     p_st = sub.add_parser("status", help="ดูสถานะคิว")
+    p_st.add_argument("--failures", type=int, default=10,
+                      help="แสดงรายละเอียดงานที่ล้มเหลวกี่งาน (ค่าเริ่มต้น 10)")
     p_st.add_argument("--config", default="config/config.yaml")
 
     args = ap.parse_args(argv)
@@ -481,6 +483,32 @@ def main(argv: Sequence[str] | None = None) -> int:
             if remaining:
                 est = remaining * cost["mean_cpu_seconds"] / 3600
                 print("  เหลืออีกประมาณ          : {:.1f} CPU-hours".format(est))
+
+        # 🔴 ถ้ามีงานล้มเหลว ต้องบอกด้วยว่าเพราะอะไร ไม่ใช่บอกแค่จำนวน
+        #
+        # เหตุผลเก็บอยู่ในคอลัมน์ jobs.last_error มาตลอด แต่ไม่มีคำสั่งไหน
+        # แสดงออกมา ผู้ใช้จึงเห็นแค่เลข "failed 2" แล้วไม่มีทางรู้ว่า
+        # เป็น timeout (ไม่เป็นไร บันทึกลงตารางการสูญเสีย) หรือเป็นปัญหา
+        # การตั้งค่า เช่น หาไฟล์ receptor ไม่เจอ (ต้องหยุดแก้ก่อนทำต่อ)
+        # ซึ่งสองอย่างนี้ต้องทำคนละอย่างกันโดยสิ้นเชิง
+        if counts.get("failed"):
+            print()
+            print("งานที่ล้มเหลว")
+            rows = db.failed_jobs(limit=args.failures)
+            for r in rows:
+                kind = {"legacy_import": "ไลบรารี",
+                        "reference": "สารอ้างอิง"}.get(r["source"], r["source"] or "?")
+                print("  [{}] {} | {} | ลองไปแล้ว {} ครั้ง".format(
+                    kind, r["inchikey"] or "?", r["receptor"], r["attempts"]))
+                print("      {}".format(r["last_error"] or "(ไม่ได้บันทึกเหตุผล)"))
+            n_more = counts["failed"] - len(rows)
+            if n_more > 0:
+                print("  ... และอีก {:,} งาน (ดูทั้งหมดด้วย --failures {})".format(
+                    n_more, counts["failed"]))
+            print()
+            print("  สรุปตามสาเหตุ")
+            for reason, n in db.failure_reasons():
+                print("    {:>5,}  {}".format(n, reason))
         return 0
 
     # ---- run ----
