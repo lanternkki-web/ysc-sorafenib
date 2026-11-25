@@ -60,6 +60,11 @@ STEPS: list[tuple[str, str, str]] = [
 # 🔴 ถ้าเวอร์ชันต่างกัน ผลการคำนวณอาจต่างกันโดยไม่มีใครรู้
 # RDKit คนละเวอร์ชันให้ canonical SMILES ต่างกันได้
 # Meeko คนละเวอร์ชันเขียน PDBQT ต่างกันได้ -> คะแนน docking ต่าง
+# ชื่อ conda environment ที่เอกสารของโครงงานนี้ใช้
+# เป็นเพียงคำแนะนำ ไม่ใช่ข้อบังคับ — doctor จะบอกให้รัน `conda env list`
+# ควบคู่ไปด้วยเสมอ เผื่อเครื่องไหนตั้งชื่อต่างออกไป
+PROJECT_ENV_NAME = "ysc"
+
 REQUIRED_PACKAGES = [
     ("rdkit", "2026.09.1"),
     ("meeko", "0.8.0"),
@@ -99,14 +104,20 @@ def run_doctor(argv: Sequence[str]) -> int:
     """
     import importlib
     import importlib.metadata as md
+    import os
     import platform
+    import sys as _sys
     from pathlib import Path
+
+    env_name = os.environ.get("CONDA_DEFAULT_ENV") or "(ไม่ได้ใช้ conda)"
 
     print("=" * 66)
     print("ตรวจสภาพแวดล้อมของเครื่องนี้")
     print("=" * 66)
     print("ระบบปฏิบัติการ : {} {}".format(platform.system(), platform.release()))
     print("Python         : {}".format(platform.python_version()))
+    print("conda env      : {}".format(env_name))
+    print("ที่อยู่ Python  : {}".format(_sys.executable))
     print()
 
     problems: list[str] = []
@@ -126,10 +137,48 @@ def run_doctor(argv: Sequence[str]) -> int:
             print("{:<18}{:<16}{:<16}{}".format(name, got, wanted or "-", "ผ่าน"))
 
     print()
+
+    # 🔴 สาเหตุที่พบบ่อยที่สุดของ "แพ็กเกจขาดทั้งแผง" คือยืนผิด environment
+    # ไม่ใช่ติดตั้งไม่ครบ ต้องแยกสองกรณีนี้ให้ออก ไม่งั้นผู้ใช้จะไปไล่ลงแพ็กเกจใหม่
+    # ทั้งที่ของมีอยู่แล้วใน environment อื่น
+    missing = [n for n, _w in REQUIRED_PACKAGES
+               if any(p.startswith("ไม่ได้ติดตั้ง {}".format(n)) for p in problems)]
+    wrong_env = len(missing) >= 3
+
+    if wrong_env:
+        print("=" * 66)
+        print("🔴 แพ็กเกจขาด {} ตัว — เกือบแน่นอนว่ายืนผิด environment".format(
+            len(missing)))
+        print("=" * 66)
+        print("ตอนนี้อยู่ใน environment ชื่อ: {}".format(env_name))
+        print()
+        print("แก้ด้วยคำสั่งนี้")
+        print()
+        print("    conda activate {}".format(PROJECT_ENV_NAME))
+        print()
+        print("ถ้าขึ้นว่าไม่พบ environment ชื่อนั้น ให้ดูว่ามีอะไรบ้างด้วย")
+        print()
+        print("    conda env list")
+        print()
+        print("แล้วรัน  python -m src.cli doctor  ใหม่อีกครั้ง")
+        print("(ยังไม่ต้องติดตั้งแพ็กเกจใหม่ ของน่าจะมีอยู่แล้วใน environment อื่น)")
+        return 1
+
     config_path = Path("config/config.yaml")
     if config_path.exists():
-        from .db import config_hash, load_config
-        cfg = load_config(config_path)
+        try:
+            from .db import config_hash, load_config
+            cfg = load_config(config_path)
+        except ImportError as exc:
+            # ไปต่อไม่ได้ แต่ต้องไม่โยน traceback ใส่หน้าผู้ใช้
+            # เพราะ doctor คือเครื่องมือที่มีไว้ "อธิบายปัญหา" ไม่ใช่สร้างปัญหาเพิ่ม
+            print("อ่าน config ไม่ได้: ขาดแพ็กเกจ {}".format(exc.name))
+            problems.append("ขาดแพ็กเกจ {} จึงอ่าน config ไม่ได้".format(exc.name))
+            print()
+            print("พบปัญหา {} อย่าง:".format(len(problems)))
+            for p_ in problems:
+                print("  - {}".format(p_))
+            return 1
         print("config hash    : {}".format(config_hash(cfg)[:16]))
         print("  🔴 ค่านี้ต้องตรงกันทั้งสองเครื่อง ถ้าต่างแปลว่าใช้พารามิเตอร์คนละชุด")
         vina = cfg.get("docking", {}).get("vina_exe")

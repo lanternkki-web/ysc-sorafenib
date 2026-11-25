@@ -46,9 +46,25 @@ cd C:\YSC-sorafenib\ysc-pipeline
 เปิด **Miniforge Prompt** (ไม่ใช่ PowerShell หรือ Command Prompt) แล้วรันทีละบรรทัด
 
 ```
+conda create -y -n ysc python=3.11
+```
+
+```
+conda activate ysc
+```
+
+```
 conda install -y -c conda-forge rdkit=2026.09.1 gemmi numpy scipy pandas scikit-learn
+```
+
+```
 pip install crem==0.3.2 dimorphite-dl==2.1.0 meeko==0.8.0 psutil pytest pyyaml
 ```
+
+> 🔴 **สองคำสั่งแรกข้ามไม่ได้** ถ้าลงทับลงไปใน `(base)` ซึ่งเป็น environment
+> ที่ Miniforge เข้าให้อัตโนมัติ จะไปปนกับของระบบ และเครื่องอื่นจะทำตามไม่ได้
+>
+> ทุกครั้งที่เปิด Prompt ใหม่ต้อง `conda activate ysc` เสมอ เพราะมันกลับไป `(base)` ทุกครั้ง
 
 > ลำดับสำคัญ: ให้ conda ลงของสายวิทยาศาสตร์ทั้งก้อนก่อน แล้วค่อยใช้ pip เฉพาะตัวที่
 > conda ไม่มี เพราะ RDKit จาก conda-forge ถูกคอมไพล์มาคู่กับ numpy ของ conda
@@ -60,13 +76,16 @@ pip install crem==0.3.2 dimorphite-dl==2.1.0 meeko==0.8.0 psutil pytest pyyaml
 python -m src.cli doctor
 ```
 
+คำสั่งนี้บอกด้วยว่าตอนนี้อยู่ใน environment ไหน ถ้าขึ้นว่าแพ็กเกจขาดหลายตัว
+มันจะบอกตรง ๆ ว่าให้ `conda activate ysc` ไม่ใช่ให้ไปติดตั้งใหม่
+
 ## การรันเทสต์
 
 ```
 python -m pytest -q
 ```
 
-ผลลัพธ์ที่ถูกต้องคือ `465 passed`
+ผลลัพธ์ที่ถูกต้องคือ `469 passed`
 
 ---
 

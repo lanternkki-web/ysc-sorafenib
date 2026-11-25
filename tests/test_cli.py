@@ -211,3 +211,108 @@ def test_real_bugs_are_not_swallowed(monkeypatch):
 
     with pytest.raises(RuntimeError, match="บั๊กจริง"):
         main(["generate"])
+
+
+# ===========================================================================
+# 🔴 doctor ต้องอธิบายปัญหา ไม่ใช่สร้างปัญหาเพิ่ม
+#
+# เหตุที่เกิดจริง 25 พ.ย. 2026: ผู้ใช้เปิด Miniforge Prompt ซึ่งเข้า (base)
+# ให้อัตโนมัติ แล้วรัน doctor ได้ผลคือ
+#   - ตารางบอกว่าแพ็กเกจขาดหลายตัว  (ถูกต้อง แต่ไม่บอกว่าทำไม)
+#   - แล้ว traceback ยาวจบด้วย ModuleNotFoundError: No module named 'yaml'
+#     เพราะ doctor เองต้อง import yaml เพื่ออ่าน config
+#
+# doctor คือเครื่องมือที่มีไว้วินิจฉัยปัญหาแบบนี้โดยเฉพาะ การที่มันพังด้วย
+# ปัญหาเดียวกับที่ควรวินิจฉัย ทำให้ผู้ใช้เข้าใจว่าโปรแกรมมีบั๊ก และอาจไป
+# ไล่ติดตั้งแพ็กเกจใหม่ทั้งที่ของมีอยู่แล้วใน environment อื่น
+# ===========================================================================
+
+import importlib.metadata as _md                       # noqa: E402
+
+
+class _BlockPackages:
+    """ทำให้แพ็กเกจที่ระบุดูเหมือนไม่ได้ติดตั้ง"""
+
+    def __init__(self, names):
+        self.names = set(names)
+        self.real = _md.version
+
+    def __enter__(self):
+        def fake(name):
+            if name in self.names:
+                raise _md.PackageNotFoundError(name)
+            return self.real(name)
+        _md.version = fake
+        return self
+
+    def __exit__(self, *exc):
+        _md.version = self.real
+        return False
+
+
+def test_doctor_reports_the_conda_environment(capsys):
+    """ต้องบอกเสมอว่าตอนนี้อยู่ environment ไหน ไม่ต้องรอให้พังก่อน"""
+    from src.cli import run_doctor
+    run_doctor([])
+    out = capsys.readouterr().out
+    assert "conda env" in out
+
+
+def test_doctor_names_the_fix_when_many_packages_missing(capsys, monkeypatch):
+    """
+    🔴 แพ็กเกจขาดทั้งแผง = ยืนผิด environment ไม่ใช่ติดตั้งไม่ครบ
+    ต้องบอกคำสั่งที่แก้ได้จริง ไม่ใช่บอกแค่ว่าขาดอะไรบ้าง
+    """
+    from src.cli import PROJECT_ENV_NAME, run_doctor
+    monkeypatch.setenv("CONDA_DEFAULT_ENV", "base")
+    with _BlockPackages({"rdkit", "meeko", "crem", "pyyaml", "pytest"}):
+        code = run_doctor([])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "conda activate {}".format(PROJECT_ENV_NAME) in out
+    assert "conda env list" in out          # เผื่อเครื่องนั้นตั้งชื่ออื่น
+    assert "base" in out                    # บอกด้วยว่าตอนนี้อยู่ที่ไหน
+
+
+def test_doctor_does_not_traceback_without_yaml(capsys, monkeypatch):
+    """
+    🔴 ขาดแค่ yaml ตัวเดียว (ไม่เข้าเกณฑ์ "ผิด environment") ก็ยังต้องไม่ traceback
+
+    จำลองให้ตรงกับของจริง: src/db.py มี `import yaml` อยู่บรรทัดบน ๆ
+    เมื่อ doctor สั่ง `from .db import config_hash, load_config`
+    Python จะรัน src/db.py ใหม่แล้วล้มที่ import yaml -> ImportError
+
+    ต้องลบ src.db ออกจาก sys.modules ก่อน ไม่งั้นมันใช้ของที่ import ไว้แล้ว
+    แล้วเทสต์จะผ่านโดยไม่ได้ทดสอบอะไรเลย
+    """
+    import builtins
+    import sys as _s
+
+    from src.cli import run_doctor
+    monkeypatch.setenv("CONDA_DEFAULT_ENV", "ysc")
+    monkeypatch.delitem(_s.modules, "src.db", raising=False)
+    monkeypatch.delitem(_s.modules, "yaml", raising=False)
+
+    real_import = builtins.__import__
+
+    def no_yaml(name, *a, **k):
+        if name == "yaml":
+            raise ImportError("No module named 'yaml'", name="yaml")
+        return real_import(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", no_yaml)
+    with _BlockPackages({"pyyaml"}):
+        code = run_doctor([])            # ต้องไม่โยน exception ออกมา
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "yaml" in out
+    assert "Traceback" not in out
+
+
+def test_doctor_still_reports_config_hash_when_healthy(capsys):
+    """environment ปกติต้องทำงานเหมือนเดิมทุกอย่าง"""
+    from src.cli import run_doctor
+    run_doctor([])
+    out = capsys.readouterr().out
+    assert "config hash" in out
+    assert "ผิด environment" not in out
