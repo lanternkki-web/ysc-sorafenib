@@ -1,0 +1,641 @@
+# -*- coding: utf-8 -*-
+"""
+evaluate.py — ตอนที่ 10: ตัดสินด้วยเกณฑ์ที่ไม่ได้นิยามโดยวิธีใดวิธีหนึ่ง
+
+ปัญหาที่ไฟล์นี้แก้
+---------------------------------------------------------------------------
+ตอนที่ 9 บอกได้แค่ว่าแต่ละวิธีหยิบอะไรมา แต่บอกไม่ได้ว่าใครดีกว่า
+เพราะเกณฑ์ "ผ่านเกณฑ์เทียบซอราเฟนิบ" ถูกนิยามโดยวิธีของเราเอง
+วิธีของเราจึงได้ 100% ทุกครั้งโดยอัตโนมัติ ไม่ว่าจะดีจริงหรือไม่
+
+ไฟล์นี้ใช้เกณฑ์ที่มาจากข้างนอกทั้งหมด:
+
+  1. **ฤทธิ์ IC50 ที่วัดจริงในห้องปฏิบัติการ** (ชุด validation 48 สาร)
+     ไม่มีวิธีไหนได้เปรียบ เพราะไม่มีใครรู้ค่านี้ตอนจัดอันดับ
+
+  2. **ความสม่ำเสมอเมื่อเปลี่ยนโครงสร้างโปรตีน** (CRR)
+     วิธีที่ดีต้องให้อันดับใกล้เคียงเดิมเมื่อเปลี่ยนโครงสร้าง
+     ถ้าอันดับพลิกไปหมด แปลว่าอันดับนั้นสะท้อนรายละเอียดของไฟล์ PDB
+     มากกว่าสะท้อนคุณสมบัติของโมเลกุล
+
+สี่ตัวเลขที่รายงาน
+---------------------------------------------------------------------------
+  Spearman RSPI vs ΔpIC50  สมมติฐาน 3.1 — คะแนนที่คำนวณได้ สัมพันธ์กับ
+                           ความเลือกจำเพาะที่วัดจริงหรือไม่
+  Recall@K                 แต่ละวิธีหยิบสารที่ "เลือกจำเพาะจริง" ได้กี่ตัว
+  CRR                      อันดับเปลี่ยนไปแค่ไหนเมื่อเปลี่ยนโครงสร้าง
+  Borda count              รวมอันดับจากหลายเกณฑ์เป็นคำตัดสินเดียว
+
+🔴 ทุกตัวเลขต้องมาพร้อมช่วงความเชื่อมั่น
+---------------------------------------------------------------------------
+ชุด validation มีแค่ 48 สาร ค่า Spearman จากกลุ่มขนาดนี้แกว่งมาก
+การรายงานแต่ค่า rho เดี่ยว ๆ จะทำให้เข้าใจผิดว่าแม่นกว่าความเป็นจริง
+จึงใช้ bootstrap 1,000 รอบหาช่วงความเชื่อมั่น 95% ทุกค่า
+
+ใช้งาน
+---------------------------------------------------------------------------
+    python -m src.cli evaluate
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import random
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+from .errors import SetupError
+
+DEFAULT_VALIDATION = "data/processed/validation_set.csv"
+DEFAULT_BASELINES = "data/processed/baselines.json"
+
+
+@dataclass
+class Interval:
+    """ค่าที่วัดได้ พร้อมช่วงความเชื่อมั่นจาก bootstrap"""
+    value: float
+    lo: float
+    hi: float
+    n: int
+
+    def text(self, fmt: str = "{:+.3f}") -> str:
+        return "{} [{}, {}]".format(
+            fmt.format(self.value), fmt.format(self.lo), fmt.format(self.hi))
+
+    @property
+    def excludes_zero(self) -> bool:
+        """ช่วงไม่คร่อมศูนย์ = มีหลักฐานว่าไม่ใช่ความบังเอิญ"""
+        return (self.lo > 0.0) or (self.hi < 0.0)
+
+
+@dataclass
+class EvaluationReport:
+    n_validation: int = 0
+    n_strict: int = 0
+    spearman_rspi: Interval | None = None
+    spearman_craf_only: Interval | None = None
+    recall: dict[str, dict[int, Interval]] = field(default_factory=dict)
+    crr: dict[str, Interval] = field(default_factory=dict)
+    borda: list[tuple[str, int]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+# ===========================================================================
+# bootstrap
+# ===========================================================================
+
+def bootstrap_ci(
+    items: Sequence[Any],
+    statistic: Callable[[Sequence[Any]], float],
+    rounds: int,
+    seed: int,
+    alpha: float = 0.05,
+) -> Interval:
+    """
+    ช่วงความเชื่อมั่นแบบ percentile bootstrap
+
+    สุ่มเลือกข้อมูลคืนที่ (with replacement) ให้ได้กลุ่มขนาดเท่าเดิม
+    คำนวณค่าสถิติใหม่ทุกรอบ แล้วตัดหัวตัดท้ายที่ควอนไทล์ 2.5 และ 97.5
+
+    🔴 ต้องสุ่ม "ทั้งแถว" ไม่ใช่สุ่มแต่ละคอลัมน์แยกกัน
+    ถ้าสุ่มแยก ความสัมพันธ์ระหว่างสองคอลัมน์จะถูกทำลาย แล้วช่วงที่ได้
+    จะกว้างเกินจริงมาก (กลายเป็นการทดสอบสมมติฐานว่าง ไม่ใช่ช่วงของค่าจริง)
+    """
+    base = statistic(items)
+    if len(items) < 3 or rounds <= 0:
+        return Interval(base, float("nan"), float("nan"), len(items))
+
+    rng = random.Random(seed)
+    n = len(items)
+    draws: list[float] = []
+    for _ in range(rounds):
+        sample = [items[rng.randrange(n)] for _ in range(n)]
+        try:
+            value = statistic(sample)
+        except (ValueError, ZeroDivisionError):
+            continue
+        if value == value:                 # ตัด nan ออก
+            draws.append(value)
+
+    if not draws:
+        return Interval(base, float("nan"), float("nan"), n)
+    draws.sort()
+    lo = draws[int(alpha / 2 * len(draws))]
+    hi = draws[min(len(draws) - 1, int((1 - alpha / 2) * len(draws)))]
+    return Interval(base, lo, hi, n)
+
+
+def spearman(pairs: Sequence[tuple[float, float]]) -> float:
+    """สหสัมพันธ์อันดับของ Spearman — รับเป็นคู่เพื่อให้ bootstrap สุ่มทั้งแถวได้"""
+    from scipy.stats import spearmanr
+
+    if len(pairs) < 3:
+        return float("nan")
+    xs = [p[0] for p in pairs]
+    ys = [p[1] for p in pairs]
+    rho = spearmanr(xs, ys).statistic
+    return float(rho)
+
+
+# ===========================================================================
+# Recall@K
+# ===========================================================================
+
+def recall_at_k(
+    ranked_ids: Sequence[Any], true_ids: Sequence[Any], k: int
+) -> float:
+    """
+    สัดส่วนของ "สารที่ดีจริง" ที่วิธีนี้หยิบติดมาใน K อันดับแรก
+
+    หารด้วยจำนวนสารที่ดีจริงทั้งหมด ไม่ใช่หารด้วย K
+    เพราะถ้าหารด้วย K วิธีที่เลือกน้อยจะได้เปรียบโดยอัตโนมัติ
+    """
+    truth = set(true_ids)
+    if not truth:
+        return float("nan")
+    hit = sum(1 for i in ranked_ids[:k] if i in truth)
+    return hit / len(truth)
+
+
+def true_selective(
+    rows: Sequence[Mapping[str, Any]], n_true: int
+) -> list[Any]:
+    """
+    "สารที่เลือกจำเพาะจริง" = n_true ตัวแรกเมื่อเรียงตาม ΔpIC50 ที่วัดจริง
+
+    ใช้ค่าที่วัดจากห้องปฏิบัติการเท่านั้น ไม่แตะคะแนน docking เลย
+    จึงเป็นเกณฑ์ที่ไม่มีวิธีไหนได้เปรียบ
+    """
+    order = sorted(rows, key=lambda r: (-float(r["delta_pIC50"]),
+                                        str(r["inchikey"])))
+    return [r["inchikey"] for r in order[:n_true]]
+
+
+# ===========================================================================
+# CRR — ความสม่ำเสมอของอันดับข้ามชุดโครงสร้าง
+# ===========================================================================
+
+def consistent_ranking_rate(
+    rank_a: Mapping[Any, int], rank_b: Mapping[Any, int], k: int
+) -> float:
+    """
+    สัดส่วนของ K อันดับแรกในชุด A ที่ยังอยู่ใน K อันดับแรกของชุด B
+
+    ตอบคำถามตรง ๆ ว่า "ถ้าเปลี่ยนโครงสร้างโปรตีน รายชื่อที่เราจะเอาไป
+    ทดลองจริงยังเหมือนเดิมแค่ไหน" ซึ่งเป็นคำถามเชิงปฏิบัติ
+    ไม่ใช่แค่สหสัมพันธ์ของอันดับทั้งหมดที่ถูกครอบงำด้วยอันดับท้าย ๆ
+    """
+    if not rank_a or not rank_b:
+        return float("nan")
+    top_a = {m for m, r in rank_a.items() if r <= k}
+    top_b = {m for m, r in rank_b.items() if r <= k}
+    if not top_a:
+        return float("nan")
+    return len(top_a & top_b) / len(top_a)
+
+
+# ===========================================================================
+# Borda count
+# ===========================================================================
+
+def borda_count(
+    rankings: Mapping[str, Sequence[str]]
+) -> list[tuple[str, int]]:
+    """
+    รวมอันดับจากหลายเกณฑ์เป็นคำตัดสินเดียว
+
+    แต่ละเกณฑ์ให้คะแนนตามอันดับ (อันดับ 1 ได้คะแนนสูงสุด) แล้วบวกกัน
+    ใช้เมื่อเกณฑ์ต่าง ๆ ให้คำตอบไม่ตรงกัน ซึ่งเกิดขึ้นเป็นปกติ
+
+    วิธีที่ไม่ปรากฏในเกณฑ์ใดเกณฑ์หนึ่งจะได้ 0 คะแนนจากเกณฑ์นั้น
+    ไม่ใช่ถูกตัดออกทั้งหมด เพราะบางเกณฑ์ใช้กับบางวิธีไม่ได้
+    """
+    everyone = sorted({m for order in rankings.values() for m in order})
+    score = {m: 0 for m in everyone}
+    for order in rankings.values():
+        n = len(order)
+        for place, method in enumerate(order):
+            score[method] += n - place
+    return sorted(score.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+# ===========================================================================
+# การอ่านข้อมูล
+# ===========================================================================
+
+def read_validation_csv(path: str | Path) -> list[dict[str, Any]]:
+    """อ่านชุดตรวจสมมติฐานที่ validation-set สร้างไว้"""
+    p = Path(path)
+    if not p.exists():
+        raise SetupError(
+            "ไม่พบไฟล์ {}\n"
+            "  สร้างก่อนด้วย: python -m src.cli validation-set".format(p))
+    with open(p, newline="", encoding="utf-8-sig") as fh:
+        rows = list(csv.DictReader(fh))
+    if not rows:
+        raise SetupError("ไฟล์ {} ว่าง".format(p))
+
+    out = []
+    for r in rows:
+        try:
+            out.append({
+                "inchikey": r["inchikey"],
+                "ligand_id": r.get("ligand_id", ""),
+                "molecule_chembl_id": r.get("molecule_chembl_id", ""),
+                "pIC50_craf": float(r["pIC50_craf"]),
+                "pIC50_vegfr2": float(r["pIC50_vegfr2"]),
+                "delta_pIC50": float(r["delta_pIC50"]),
+                "strict": str(r.get("strict", "")).strip().lower()
+                          in ("true", "1"),
+            })
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def load_scored_validation(
+    db, config: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
+    craf_receptor: str, vegfr2_receptor: str,
+) -> list[dict[str, Any]]:
+    """
+    จับคู่สารชุดตรวจสมมติฐานกับคะแนน docking และแปลงเป็นเปอร์เซ็นไทล์
+
+    🔴 ใช้สเกลเปอร์เซ็นไทล์ชุดเดียวกับที่ใช้จัดอันดับอนุพันธ์
+    ถ้าสร้างสเกลใหม่จากสารชุดนี้เอง ค่าที่ได้จะไม่ใช่สเกลเดียวกับตอนที่ 8
+    แล้วการสรุปว่า "RSPI ทำนายฤทธิ์จริงได้" จะไม่ครอบคลุมถึงอนุพันธ์
+    """
+    from .rank import rspi, to_percentiles
+    from .rank_results import load_affinities
+
+    craf = load_affinities(db, craf_receptor)
+    vegfr2 = load_affinities(db, vegfr2_receptor)
+
+    ref_craf = [v["affinity"] for v in craf.values()
+                if v["source"] == "reference"]
+    ref_vegfr2 = [v["affinity"] for v in vegfr2.values()
+                  if v["source"] == "reference"]
+    if not ref_craf or not ref_vegfr2:
+        raise SetupError(
+            "ยังไม่มีคะแนนของสารอ้างอิง จึงแปลงเป็นเปอร์เซ็นไทล์ไม่ได้")
+
+    by_key_craf = {v["inchikey"]: v["affinity"] for v in craf.values()}
+    by_key_vegfr2 = {v["inchikey"]: v["affinity"] for v in vegfr2.values()}
+
+    usable = [r for r in rows
+              if r["inchikey"] in by_key_craf and r["inchikey"] in by_key_vegfr2]
+    if not usable:
+        raise SetupError(
+            "สารชุดตรวจสมมติฐานยังไม่มีคะแนน docking ครบทั้งสองเป้าหมาย\n"
+            "  รันก่อน: python -m src.cli validation-set แล้ว python -m src.cli dock")
+
+    pct_craf = to_percentiles(
+        [by_key_craf[r["inchikey"]] for r in usable], ref_craf)
+    pct_vegfr2 = to_percentiles(
+        [by_key_vegfr2[r["inchikey"]] for r in usable], ref_vegfr2)
+
+    out = []
+    for i, r in enumerate(usable):
+        out.append({
+            **r,
+            "affinity_craf": by_key_craf[r["inchikey"]],
+            "affinity_vegfr2": by_key_vegfr2[r["inchikey"]],
+            "percentile_craf": pct_craf[i],
+            "percentile_vegfr2": pct_vegfr2[i],
+            "rspi": rspi(pct_craf[i], pct_vegfr2[i]),
+        })
+    return out
+
+
+def ranking_positions(
+    rows: Sequence[Mapping[str, Any]], key: str = "molecule_id"
+) -> dict[Any, int]:
+    """แปลงตารางที่เรียงแล้วเป็น {รหัสโมเลกุล: อันดับ} เริ่มที่ 1"""
+    return {r[key]: i + 1 for i, r in enumerate(rows)}
+
+
+# ===========================================================================
+# การประเมินแต่ละด้าน
+# ===========================================================================
+
+def evaluate_hypothesis(
+    scored: Sequence[Mapping[str, Any]], config: Mapping[str, Any],
+    strict_only: bool = True,
+) -> tuple[Interval, Interval, int]:
+    """
+    สมมติฐาน 3.1 — RSPI ต้องสัมพันธ์ทางบวกกับ ΔpIC50 ที่วัดจริง
+
+    เทียบกับ "เปอร์เซ็นไทล์ C-RAF อย่างเดียว" ไปด้วย เพื่อตอบคำถามว่า
+    การรวมสองเป้าหมายเข้าด้วยกันช่วยอะไรจริงไหม ถ้าใช้ C-RAF อย่างเดียว
+    ก็ทำนายได้พอกัน แปลว่าส่วนของ VEGFR2 ไม่ได้เพิ่มข้อมูลอะไร
+    """
+    acfg = config["analysis"]
+    rounds = int(acfg["bootstrap_rounds"])
+    seed = int(acfg["random_seed"])
+
+    use = [r for r in scored if r["strict"]] if strict_only else list(scored)
+    rspi_pairs = [(r["rspi"], r["delta_pIC50"]) for r in use]
+    craf_pairs = [(r["percentile_craf"], r["delta_pIC50"]) for r in use]
+
+    return (bootstrap_ci(rspi_pairs, spearman, rounds, seed),
+            bootstrap_ci(craf_pairs, spearman, rounds, seed + 1),
+            len(use))
+
+
+def evaluate_recall(
+    scored: Sequence[Mapping[str, Any]], config: Mapping[str, Any],
+    strict_only: bool = True,
+) -> dict[str, dict[int, Interval]]:
+    """
+    Recall@K ของแต่ละวิธี บนชุดที่รู้ฤทธิ์จริง
+
+    🔴 ทุกวิธีจัดอันดับสารชุดเดียวกัน ด้วยข้อมูลที่ได้จาก docking เท่านั้น
+    แล้ววัดว่าหยิบสารที่ "เลือกจำเพาะจริง" ติดมากี่ตัว
+    ไม่มีวิธีไหนเห็นค่า ΔpIC50 ตอนจัดอันดับ
+    """
+    acfg = config["analysis"]
+    k_values = [int(k) for k in acfg["k_values"]]
+    rounds = int(acfg["bootstrap_rounds"])
+    seed = int(acfg["random_seed"])
+    weights = [float(w) for w in acfg["weighted_sum_weights"]]
+
+    use = [r for r in scored if r["strict"]] if strict_only else list(scored)
+    if not use:
+        return {}
+
+    scorers: dict[str, Callable[[Mapping[str, Any]], float]] = {
+        "rspi_only": lambda r: float(r["rspi"]),
+        "craf_only": lambda r: float(r["percentile_craf"]),
+        "vegfr2_only": lambda r: -float(r["percentile_vegfr2"]),
+    }
+    for w in weights:
+        scorers["weighted_w{:g}".format(w)] = (
+            lambda r, w=w: w * float(r["percentile_craf"])
+            + (1.0 - w) * (100.0 - float(r["percentile_vegfr2"])))
+
+    out: dict[str, dict[int, Interval]] = {}
+    for name, score in scorers.items():
+        out[name] = {}
+        for k in k_values:
+            if k >= len(use):
+                continue
+            n_true = k
+
+            def statistic(sample, score=score, k=k, n_true=n_true):
+                truth = true_selective(sample, n_true)
+                order = sorted(sample, key=lambda r: (-score(r),
+                                                      str(r["inchikey"])))
+                return recall_at_k([r["inchikey"] for r in order], truth, k)
+
+            out[name][k] = bootstrap_ci(use, statistic, rounds, seed + k)
+
+    # สุ่ม: ค่าคาดหวังคือ K/N ใส่ไว้เป็นเส้นฐานให้เทียบ
+    out["random"] = {}
+    for k in k_values:
+        if k >= len(use):
+            continue
+        expected = k / len(use)
+        out["random"][k] = Interval(expected, expected, expected, len(use))
+    return out
+
+
+def evaluate_crr(
+    db, config: Mapping[str, Any]
+) -> tuple[dict[str, Interval], list[str]]:
+    """
+    CRR — อันดับเปลี่ยนไปแค่ไหนเมื่อเปลี่ยนโครงสร้างโปรตีน
+
+    ทำได้เฉพาะเป้าหมายที่มีโครงสร้างสองชุดที่ใช้ dock ได้จริง
+    ถ้าไม่มี คืนผลว่าง พร้อมหมายเหตุ ไม่ใช่โยน error
+    เพราะส่วนอื่นของการประเมินยังทำได้ และ "ทำไม่ได้" ก็เป็นผลที่ต้องรายงาน
+    """
+    from .rank_results import build_ranking
+    from .reference_set import receptor_not_ready
+
+    acfg = config["analysis"]
+    k_values = [int(k) for k in acfg["k_values"]]
+    notes: list[str] = []
+    receptors = config.get("receptors") or {}
+
+    pairs: dict[str, dict[int, str]] = {}
+    for name, rec in receptors.items():
+        target = str(rec.get("target", ""))
+        which = int(rec.get("set", 0))
+        if receptor_not_ready(name, rec):
+            continue
+        pairs.setdefault(target, {})[which] = name
+
+    out: dict[str, Interval] = {}
+    for target, by_set in sorted(pairs.items()):
+        if 1 not in by_set or 2 not in by_set:
+            if target in ("CRAF", "VEGFR2"):
+                notes.append(
+                    "{}: มีโครงสร้างชุดเดียว ({}) จึงวัด CRR ไม่ได้".format(
+                        target, ", ".join(sorted(by_set.values()))))
+            continue
+
+        base_rows, _ = build_ranking(db, config)
+        swapped = json.loads(json.dumps(
+            {k: v for k, v in config.items() if k != "receptors"}))
+        swapped["receptors"] = dict(receptors)
+        # 🔴 เปลี่ยนเฉพาะโครงสร้างของเป้าหมายนี้ อย่างอื่นเหมือนเดิมทุกอย่าง
+        # ถ้าเปลี่ยนมากกว่าหนึ่งอย่าง จะแยกไม่ออกว่าอันดับเปลี่ยนเพราะอะไร
+        swapped["receptors"][by_set[1]] = {
+            **receptors[by_set[1]], "set": 99}
+        swapped["receptors"][by_set[2]] = {
+            **receptors[by_set[2]], "set": 1}
+        try:
+            alt_rows, _ = build_ranking(db, swapped)
+        except SetupError as exc:
+            notes.append("{}: วัด CRR ไม่ได้ — {}".format(target, exc))
+            continue
+
+        rank_a = ranking_positions(base_rows)
+        rank_b = ranking_positions(alt_rows)
+        for k in k_values:
+            value = consistent_ranking_rate(rank_a, rank_b, k)
+            out["{}@{}".format(target, k)] = Interval(
+                value, value, value, min(len(rank_a), len(rank_b)))
+        notes.append("{}: เทียบ {} กับ {}".format(
+            target, by_set[1], by_set[2]))
+    return out, notes
+
+
+def rank_methods_by(
+    recall: Mapping[str, Mapping[int, Interval]], k: int
+) -> list[str]:
+    """เรียงวิธีจากดีไปแย่ที่ค่า K หนึ่งค่า ตัดสินเสมอด้วยชื่อวิธี"""
+    have = [(name, ks[k].value) for name, ks in recall.items() if k in ks]
+    have.sort(key=lambda kv: (-kv[1], kv[0]))
+    return [name for name, _v in have]
+
+
+# ===========================================================================
+# รายงาน
+# ===========================================================================
+
+def format_report(report: EvaluationReport, config: Mapping[str, Any]) -> str:
+    lines = ["=" * 74,
+             "ตอนที่ 10 — ตัดสินด้วยเกณฑ์จากข้างนอก",
+             "=" * 74, "",
+             "  สารที่มีฤทธิ์วัดจริงและ dock ครบ      {:>6,}".format(
+                 report.n_validation),
+             "  ในนั้นข้อมูลไม่ขัดกันเอง (strict)     {:>6,}".format(
+                 report.n_strict),
+             ""]
+
+    if report.spearman_rspi is not None:
+        s = report.spearman_rspi
+        lines += ["-" * 74,
+                  "สมมติฐาน 3.1 — RSPI สัมพันธ์กับความเลือกจำเพาะที่วัดจริงหรือไม่",
+                  "",
+                  "  Spearman rho (RSPI vs ΔpIC50)      {}".format(s.text()),
+                  "  n = {}".format(s.n)]
+        if report.spearman_craf_only is not None:
+            c = report.spearman_craf_only
+            lines.append(
+                "  เทียบ: C-RAF อย่างเดียว             {}".format(c.text()))
+        lines.append("")
+        if s.excludes_zero and s.value > 0:
+            lines.append("  ✅ ช่วงความเชื่อมั่นไม่คร่อมศูนย์และเป็นบวก")
+            lines.append("     มีหลักฐานว่า RSPI สัมพันธ์กับฤทธิ์จริง")
+        elif s.excludes_zero and s.value < 0:
+            lines.append("  🔴 สหสัมพันธ์เป็นลบอย่างมีนัย — ทำนายกลับทิศ")
+            lines.append("     ต้องรายงานตามตรงและหาสาเหตุก่อนสรุปอะไรต่อ")
+        else:
+            lines.append("  ⚠️  ช่วงความเชื่อมั่นคร่อมศูนย์")
+            lines.append("     ยังสรุปไม่ได้ว่า RSPI ทำนายฤทธิ์จริงได้")
+            lines.append("     ไม่ใช่หลักฐานว่าทำนายไม่ได้ แต่เป็นว่าข้อมูลยังไม่พอ")
+        lines.append("")
+
+    if report.recall:
+        lines += ["-" * 74, "Recall@K บนชุดที่รู้ฤทธิ์จริง", ""]
+        k_values = sorted({k for ks in report.recall.values() for k in ks})
+        header = "  {:<26}".format("วิธี") + "".join(
+            "{:>15}".format("K={}".format(k)) for k in k_values)
+        lines.append(header)
+        order = rank_methods_by(report.recall, k_values[0]) if k_values else []
+        for name in order:
+            row = "  {:<26}".format(name)
+            for k in k_values:
+                iv = report.recall.get(name, {}).get(k)
+                row += "{:>15}".format(
+                    "{:.2f}".format(iv.value) if iv else "-")
+            lines.append(row)
+        lines += ["",
+                  "  เส้นฐาน 'random' คือค่าคาดหวังจากการสุ่ม (K/N)",
+                  "  วิธีที่ไม่ชนะเส้นนี้อย่างชัดเจน ถือว่าไม่มีประโยชน์", ""]
+
+    if report.crr:
+        lines += ["-" * 74,
+                  "CRR — สัดส่วนของ K อันดับแรกที่ยังอยู่เมื่อเปลี่ยนโครงสร้าง", ""]
+        for key in sorted(report.crr):
+            lines.append("  {:<26}{:>10.1%}".format(key, report.crr[key].value))
+        lines.append("")
+    for note in report.notes:
+        lines.append("  หมายเหตุ: {}".format(note))
+    if report.notes:
+        lines.append("")
+
+    if report.borda:
+        lines += ["-" * 74, "Borda count — รวมอันดับจากทุกเกณฑ์", ""]
+        for place, (name, score) in enumerate(report.borda, start=1):
+            lines.append("  {:>2}. {:<26}{:>6}".format(place, name, score))
+        lines.append("")
+
+    lines.append("=" * 74)
+    return "\n".join(lines)
+
+
+def write_report(report: EvaluationReport, path: str | Path) -> Path:
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+
+    def pack(iv: Interval | None) -> dict | None:
+        return asdict(iv) if iv is not None else None
+
+    payload = {
+        "n_validation": report.n_validation,
+        "n_strict": report.n_strict,
+        "spearman_rspi": pack(report.spearman_rspi),
+        "spearman_craf_only": pack(report.spearman_craf_only),
+        "recall": {name: {str(k): asdict(iv) for k, iv in ks.items()}
+                   for name, ks in report.recall.items()},
+        "crr": {k: asdict(v) for k, v in report.crr.items()},
+        "borda": report.borda,
+        "notes": report.notes,
+    }
+    with open(p, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=2)
+    return p
+
+
+# ===========================================================================
+# CLI
+# ===========================================================================
+
+def main(argv: Sequence[str] | None = None) -> int:
+    from .db import Database, load_config
+    from .rank_results import _receptor_for_target
+
+    ap = argparse.ArgumentParser(
+        prog="python -m src.cli evaluate",
+        description="ตอนที่ 10 — ตัดสินด้วยเกณฑ์จากข้างนอก")
+    ap.add_argument("--config", default="config/config.yaml")
+    ap.add_argument("--validation", default=DEFAULT_VALIDATION)
+    ap.add_argument("--out", default="data/processed/evaluation.json")
+    ap.add_argument("--all-compounds", action="store_true",
+                    help="ใช้สารทุกตัว ไม่เฉพาะที่ข้อมูลไม่ขัดกันเอง")
+    ap.add_argument("--skip-crr", action="store_true")
+    args = ap.parse_args(list(argv) if argv is not None else None)
+
+    config = load_config(args.config)
+    strict_only = not args.all_compounds
+
+    try:
+        rows = read_validation_csv(args.validation)
+    except SetupError as exc:
+        print("ยังทำขั้นตอนนี้ไม่ได้: {}".format(exc), file=sys.stderr)
+        return 1
+
+    db = Database(config["paths"]["database"], config=config)
+    report = EvaluationReport()
+    try:
+        craf_name = _receptor_for_target(config, "CRAF")
+        vegfr2_name = _receptor_for_target(config, "VEGFR2")
+        scored = load_scored_validation(
+            db, config, rows, craf_name, vegfr2_name)
+        report.n_validation = len(scored)
+        report.n_strict = sum(1 for r in scored if r["strict"])
+
+        rspi_iv, craf_iv, n_used = evaluate_hypothesis(
+            scored, config, strict_only)
+        report.spearman_rspi = rspi_iv
+        report.spearman_craf_only = craf_iv
+        report.recall = evaluate_recall(scored, config, strict_only)
+
+        if not args.skip_crr:
+            report.crr, report.notes = evaluate_crr(db, config)
+    except SetupError as exc:
+        print("ยังทำขั้นตอนนี้ไม่ได้: {}".format(exc), file=sys.stderr)
+        return 1
+    finally:
+        db.close()
+
+    k_values = sorted({k for ks in report.recall.values() for k in ks})
+    report.borda = borda_count({
+        "recall@{}".format(k): rank_methods_by(report.recall, k)
+        for k in k_values}) if k_values else []
+
+    print(format_report(report, config))
+    out = write_report(report, args.out)
+    print()
+    print("เขียนผลแล้ว -> {}".format(out))
+    return 0
+
+
+if __name__ == "__main__":                                 # pragma: no cover
+    sys.exit(main())
