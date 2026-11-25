@@ -18,7 +18,7 @@ Derivatives against C-RAF and VEGFR2 through Scaffold-Based Molecular Generation
 | 5 | `dock` / `worker` / `benchmark` | ✅ เสร็จ |
 | 6 | `surrogate` — RF + ความไม่แน่นอน + delta แบบ conformal | ✅ เสร็จ |
 | 7 | `cascade` + active learning — เทียบ 5 กลยุทธ์ | ✅ เสร็จ |
-| 8 | `rank` — percentile / RSPI / Pareto | ✅ เสร็จ |
+| 8 | `rank` — percentile / RSPI / Pareto / อันดับสุดท้าย | ✅ เสร็จ |
 | 9 | `baselines` | ⬜ |
 | 10 | `evaluate` | ⬜ |
 | 11 | `mmp` | ⬜ |
@@ -85,7 +85,7 @@ python -m src.cli doctor
 python -m pytest -q
 ```
 
-ผลลัพธ์ที่ถูกต้องคือ `471 passed`
+ผลลัพธ์ที่ถูกต้องคือ `479 passed`
 
 ---
 
