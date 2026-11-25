@@ -228,10 +228,32 @@ def build_ranking(db, config: Mapping[str, Any]) -> tuple[list[dict], RankingRep
     sora_id = next(
         (m for m in candidate_ids if craf[m]["inchikey"] == target_key), None)
     if sora_id is None:
+        # 🔴 ข้อความผิดพลาดต้องบอกคำสั่งที่แก้ได้ ไม่ใช่บอกแค่ว่าผิดอะไร
+        #
+        # โครงงานนี้มีคำสั่ง add-parent ที่มีไว้แก้เรื่องนี้โดยเฉพาะ
+        # ถ้าไม่บอกชื่อคำสั่ง ผู้ใช้ต้องไปไล่หาเองจากรายการคำสั่งทั้งหมด
+        # หรือกลับมาถาม ซึ่งเสียเวลาทั้งที่คำตอบรู้อยู่แล้วตั้งแต่ตอนเขียนโค้ด
+        # 🔴 ต้องถามตาราง molecules ตรง ๆ ไม่ใช่ดูจาก craf
+        # เพราะ craf มีเฉพาะโมเลกุลที่ "มีคะแนนแล้ว" ตัวที่เพิ่งเติมเข้ามา
+        # ด้วย add-parent แต่ยังไม่ได้ dock จะไม่อยู่ในนั้น
+        # ถ้าดูจาก craf จะบอกว่า "ยังไม่มีในไลบรารี" ทั้งที่เติมไปแล้ว
+        # แล้วผู้ใช้จะรัน add-parent ซ้ำไปเรื่อย ๆ โดยไม่มีอะไรเปลี่ยน
+        in_db = db.conn.execute(
+            "SELECT 1 FROM molecules WHERE inchikey = ? LIMIT 1",
+            (target_key,)).fetchone() is not None
+        reason = ("มีซอราเฟนิบในฐานข้อมูลแล้ว แต่ยังไม่มีคะแนน docking ครบทั้งสองเป้าหมาย"
+                  if in_db else "ยังไม่มีซอราเฟนิบอยู่ในไลบรารีเลย")
         raise SetupError(
             "หาซอราเฟนิบในผู้สมัครไม่เจอ จึงไม่มีจุดอ้างอิงของเกณฑ์\n"
             "  เกณฑ์ทั้งหมดวัดเทียบกับซอราเฟนิบ ถ้าไม่มีก็ตัดสินไม่ได้ว่าใครดีกว่า\n"
-            "  ตรวจว่าซอราเฟนิบอยู่ในไลบรารีและถูก dock ครบทั้งสองเป้าหมายหรือไม่")
+            "\n"
+            "  สาเหตุ: {}\n"
+            "\n"
+            "  แก้ด้วยการรันตามลำดับนี้\n"
+            "      python -m src.cli add-parent\n"
+            "      python -m src.cli dock\n"
+            "      python -m src.cli rank\n"
+            .format(reason))
 
     report.sorafenib_found = True
     i_sora = position[sora_id]

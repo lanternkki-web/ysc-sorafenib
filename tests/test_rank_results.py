@@ -255,3 +255,75 @@ def test_molecules_missing_one_target_are_excluded_and_counted(tmp_path, base_co
 def test_cli_knows_rank_step():
     from src.cli import STEPS
     assert "rank" in {name for name, _module, _desc in STEPS}
+
+
+# ===========================================================================
+# 🔴 ข้อความผิดพลาดต้องบอกคำสั่งที่แก้ได้ และต้องแยกสาเหตุให้ถูก
+#
+# เหตุที่เกิดจริง 25 พ.ย. 2026: ผู้ใช้รัน baselines แล้วเจอ
+# "หาซอราเฟนิบในผู้สมัครไม่เจอ ... ตรวจว่าซอราเฟนิบอยู่ในไลบรารีหรือไม่"
+# ซึ่งบอกว่าผิดอะไร แต่ไม่บอกว่าต้องทำอะไร ทั้งที่โครงงานมีคำสั่ง add-parent
+# ที่มีไว้แก้เรื่องนี้โดยเฉพาะ
+#
+# และสองสาเหตุนี้ต้องแยกกันให้ออก:
+#   ยังไม่ได้เติมเข้าไลบรารี  -> ต้องรัน add-parent
+#   เติมแล้วแต่ยังไม่ได้ dock -> รัน add-parent ซ้ำไม่ช่วยอะไร ต้องรัน dock
+# ถ้าบอกผิด ผู้ใช้จะรัน add-parent วนไปโดยไม่มีอะไรเปลี่ยน
+# ===========================================================================
+
+def test_error_names_the_commands_that_fix_it(tmp_path, base_config):
+    """ข้อความต้องมีคำสั่งที่พิมพ์ตามได้เลย ไม่ใช่แค่บอกว่าผิดอะไร"""
+    db, cfg = _setup_db(
+        tmp_path, base_config,
+        craf_scores={CANDIDATES[0]: -11.0},
+        vegfr2_scores={CANDIDATES[0]: -6.0})
+    try:
+        with pytest.raises(SetupError) as exc:
+            build_ranking(db, cfg)
+    finally:
+        db.close()
+    msg = str(exc.value)
+    assert "add-parent" in msg
+    assert "dock" in msg
+
+
+def test_error_says_not_in_library_when_molecule_is_absent(tmp_path, base_config):
+    db, cfg = _setup_db(
+        tmp_path, base_config,
+        craf_scores={CANDIDATES[0]: -11.0},
+        vegfr2_scores={CANDIDATES[0]: -6.0})
+    try:
+        with pytest.raises(SetupError) as exc:
+            build_ranking(db, cfg)
+    finally:
+        db.close()
+    assert "ยังไม่มีซอราเฟนิบอยู่ในไลบรารีเลย" in str(exc.value)
+
+
+def test_error_says_not_docked_when_molecule_exists_without_scores(
+        tmp_path, base_config):
+    """
+    🔴 เติมแล้วแต่ยังไม่ได้ dock ต้องไม่บอกว่า "ยังไม่มีในไลบรารี"
+
+    เพราะ load_affinities คืนเฉพาะโมเลกุลที่มีคะแนนแล้ว ถ้าตรวจจากตัวนั้น
+    โมเลกุลที่เพิ่งเติมจะดูเหมือนไม่มีอยู่ แล้วผู้ใช้จะรัน add-parent ซ้ำ
+    ไปเรื่อย ๆ โดยไม่มีอะไรเปลี่ยน
+    """
+    db, cfg = _setup_db(
+        tmp_path, base_config,
+        craf_scores={CANDIDATES[0]: -11.0},
+        vegfr2_scores={CANDIDATES[0]: -6.0})
+    try:
+        from src.standardize import standardize_smiles
+        std = standardize_smiles(
+            cfg["chemistry"]["reference_ligand"]["smiles"], cfg)
+        db.add_molecule(smiles=std.smiles, inchikey=std.inchikey,
+                        source="parent")
+
+        with pytest.raises(SetupError) as exc:
+            build_ranking(db, cfg)
+    finally:
+        db.close()
+    msg = str(exc.value)
+    assert "มีซอราเฟนิบในฐานข้อมูลแล้ว" in msg
+    assert "ยังไม่มีคะแนน docking" in msg
