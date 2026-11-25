@@ -559,6 +559,25 @@ def shared_compounds(
 # CLI
 # ===========================================================================
 
+def receptor_not_ready(name: str, rec: Mapping[str, Any]) -> str | None:
+    """
+    บอกว่า receptor ตัวนี้ยังใช้ dock ไม่ได้เพราะอะไร คืน None ถ้าพร้อม
+
+    🔴 มีอยู่ใน config ไม่ได้แปลว่าใช้ได้
+    craf_9o0v ถูกเขียนไว้ใน config ตั้งแต่ต้นเพื่อวางแผน แต่ยังไม่มีไฟล์
+    และยังไม่ได้คำนวณกล่อง ถ้าปล่อยให้สร้าง worklist ไปด้วย งานทุกชิ้น
+    จะล้มเหลวตอน dock หลังจากผู้ใช้สั่งรันทิ้งไว้ไปแล้ว ซึ่งรู้ตัวช้าเกินไป
+    """
+    if rec.get("center") is None or rec.get("size") is None:
+        return "ยังไม่ได้คำนวณกล่อง docking (center/size เป็น null)"
+    pdbqt = rec.get("pdbqt")
+    if not pdbqt:
+        return "config ไม่ได้ระบุไฟล์ pdbqt"
+    if not Path(pdbqt).exists():
+        return "ไม่พบไฟล์ {}".format(pdbqt)
+    return None
+
+
 def format_summary(
     refs: Sequence[TargetReference], shared: Sequence[str], n_jobs: int
 ) -> str:
@@ -615,6 +634,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     help="จำนวนสารอ้างอิงต่อเป้าหมาย (ค่าเริ่มต้นจาก config)")
     ap.add_argument("--strata", type=int, default=None)
     ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--set", dest="structure_set", type=int, default=1,
+                    help="ชุดโครงสร้าง (1 = ชุดหลักที่ใช้คัดเลือก, "
+                         "2 = ชุดตรวจความสม่ำเสมอ CRR)")
     ap.add_argument("--craf-receptor", default=None)
     ap.add_argument("--vegfr2-receptor", default=None)
     args = ap.parse_args(list(argv) if argv is not None else None)
@@ -639,26 +661,72 @@ def main(argv: Sequence[str] | None = None) -> int:
     # หา receptor ชุดที่ 1 จาก config เพื่อไม่ต้องฝังชื่อไว้ในโค้ด
     receptors = cfg.get("receptors", {}) or {}
 
-    def default_receptor(target: str, explicit: str | None) -> str:
+    def default_receptor(target: str, explicit: str | None) -> str | None:
+        """
+        หา receptor ของเป้าหมายนี้ในชุดโครงสร้างที่ขอ
+
+        คืน None ถ้าชุดนั้นไม่มี receptor ของเป้าหมายนี้ ซึ่งเป็นเรื่องปกติ:
+        โครงงานนี้มี C-RAF แค่ homology model ตัวเดียว (ชุดที่ 1) ไม่มีชุดที่ 2
+        จึงทำ CRR ได้เฉพาะ VEGFR2 ที่มีโครงสร้างผลึกสองตัว
+
+        ถ้าโยน error แทนการคืน None คำสั่ง --set 2 จะใช้ไม่ได้เลย
+        ทั้งที่ทำได้ครึ่งหนึ่ง ซึ่งเป็นครึ่งที่มีความหมายทางวิทยาศาสตร์
+        """
         if explicit:
             return explicit
         for key, rec in receptors.items():
-            if rec.get("target") == target and int(rec.get("set", 0)) == 1:
-                return key
-        raise ReferenceSetError(
-            "หา receptor ชุดที่ 1 ของ {} ใน config ไม่ได้ "
-            "ระบุด้วย --{}-receptor".format(target, target.lower()))
+            if rec.get("target") != target:
+                continue
+            if int(rec.get("set", 0)) != which_set:
+                continue
+            why = receptor_not_ready(key, rec)
+            if why:
+                not_ready.append((key, why))
+                continue
+            return key
+        return None
+
+    which_set = int(args.structure_set)
+    not_ready: list[tuple[str, str]] = []
 
     try:
         craf_rec = default_receptor("CRAF", args.craf_receptor)
         vegfr2_rec = default_receptor("VEGFR2", args.vegfr2_receptor)
 
+        if craf_rec is None and vegfr2_rec is None:
+            raise ReferenceSetError(
+                "ไม่พบ receptor ของชุดที่ {} เลยใน config".format(which_set))
+
+        # 🔴 ชุดที่ 2 ต้องใช้ "สารอ้างอิงชุดเดียวกับชุดที่ 1" เป๊ะ
+        #
+        # ถ้าเลือกสารคนละชุด ค่า CRR ที่ได้จะปนกันสองเรื่อง คือ
+        # "โครงสร้างโปรตีนต่างกัน" กับ "ชุดสารอ้างอิงต่างกัน"
+        # แล้วแยกไม่ออกว่าอันดับที่เปลี่ยนไปเกิดจากอะไร
+        #
+        # ที่นี่ปลอดภัยโดยอัตโนมัติ เพราะการเลือกใช้ seed และวิธีเดียวกัน
+        # กับชุดที่ 1 ทุกประการ ต่างกันแค่ชื่อ receptor ที่เขียนลง worklist
+
         craf_choice = find_target_table("RAF1", args.craf)
         vegfr2_choice = find_target_table("KDR", args.vegfr2)
 
+        # เป้าหมายที่ชุดนี้มี receptor ให้ใช้จริงเท่านั้น
+        wanted = [("C-RAF ", "CRAF", "RAF1", craf_rec, args.craf),
+                  ("VEGFR2", "VEGFR2", "KDR", vegfr2_rec, args.vegfr2)]
+        skipped = [lbl.strip() for lbl, _t, _g, rec, _p in wanted if rec is None]
+
+        print("ชุดโครงสร้างที่ {}".format(which_set))
+        for key, why in not_ready:
+            print("  ข้าม {} — {}".format(key, why))
+        if skipped:
+            print("  จึงไม่มี receptor ให้ใช้สำหรับ {}".format(", ".join(skipped)))
+        print()
         print("ตารางที่ใช้")
-        built = []
-        for label, choice in (("C-RAF ", craf_choice), ("VEGFR2", vegfr2_choice)):
+
+        plans = []
+        for label, target, gene, receptor, explicit_path in wanted:
+            if receptor is None:
+                continue
+            choice = find_target_table(gene, explicit_path)
             if choice.preselected:
                 note = "เลือกจากฝั่ง calibration มาแล้ว (เคารพ scaffold split)"
                 exclude = None
@@ -670,60 +738,67 @@ def main(argv: Sequence[str] | None = None) -> int:
                 exclude = None
                 note = ("⚠️  สารทั้งหมด และไม่พบไฟล์ held-out "
                         "-> สเกลเปอร์เซ็นไทล์อาจมีสารที่ใช้ทดสอบปนอยู่")
-            print("  {} : {}".format(label, choice.path))
+            print("  {} : {}  ({})".format(label, choice.path, receptor))
             print("           {}".format(note))
-            built.append(exclude)
+            plans.append((target, receptor, choice, exclude))
         print()
 
-        craf = build_target_reference(craf_choice.path, "CRAF", craf_rec,
-                                      cfg, size, strata, seed, built[0])
-        vegfr2 = build_target_reference(vegfr2_choice.path, "VEGFR2", vegfr2_rec,
-                                        cfg, size, strata, seed, built[1])
+        refs = [build_target_reference(choice.path, target, receptor,
+                                       cfg, size, strata, seed, exclude)
+                for target, receptor, choice, exclude in plans]
     except ReferenceSetError as exc:
         print("ผิดพลาด: {}".format(exc), file=sys.stderr)
         return 1
 
     out_dir = Path(args.out_dir)
     wl_dir = Path(args.worklist_dir)
+    # ชุดที่ 1 ใช้ชื่อไฟล์เดิมเพื่อไม่ให้ของที่ทำไว้แล้วพัง
+    # ชุดอื่นเติมท้ายชื่อ เพื่อไม่ให้เขียนทับกัน
+    suffix = "" if which_set == 1 else "_set{}".format(which_set)
 
-    # ลิแกนด์ที่ต้องเตรียม pdbqt = สองชุดรวมกันแบบไม่ซ้ำ
-    # สารที่อยู่ทั้งสองชุดเตรียมไฟล์เดียว แล้ว dock สองเป้าหมาย
+    # ลิแกนด์ที่ต้องเตรียม pdbqt = ทุกชุดรวมกันแบบไม่ซ้ำ
     by_id: dict[str, dict[str, Any]] = {}
-    for ref in (craf, vegfr2):
+    for ref in refs:
         for r in ref.compounds:
             by_id.setdefault(r["ligand_id"], r)
     ligands = [by_id[k] for k in sorted(by_id)]
 
-    write_ligand_csv(ligands, out_dir / "reference_ligands.csv")
-    write_worklist(craf.compounds, wl_dir / "reference_craf.csv",
-                   args.pdbqt_dir, seed)
-    write_worklist(vegfr2.compounds, wl_dir / "reference_vegfr2.csv",
-                   args.pdbqt_dir, seed)
-    for ref in (craf, vegfr2):
+    written: list[tuple[str, int]] = []
+    lig_path = write_ligand_csv(
+        ligands, out_dir / "reference_ligands{}.csv".format(suffix))
+    for ref in refs:
+        wl = write_worklist(
+            ref.compounds,
+            wl_dir / "reference_{}{}.csv".format(ref.target.lower(), suffix),
+            args.pdbqt_dir, seed)
+        written.append((str(wl), ref.n))
         if ref.funnel is not None:
             ref.funnel.write_csv(
-                out_dir / "funnel_reference_{}.csv".format(ref.target.lower()))
+                out_dir / "funnel_reference_{}{}.csv".format(
+                    ref.target.lower(), suffix))
 
-    shared = shared_compounds(craf.compounds, vegfr2.compounds)
+    shared = (shared_compounds(refs[0].compounds, refs[1].compounds)
+              if len(refs) == 2 else [])
     if shared:
-        with open(out_dir / "reference_shared.csv", "w", newline="",
-                  encoding="utf-8-sig") as fh:
+        with open(out_dir / "reference_shared{}.csv".format(suffix), "w",
+                  newline="", encoding="utf-8-sig") as fh:
             w = csv.writer(fh)
             w.writerow(["inchikey"])
             w.writerows([[k] for k in shared])
 
-    n_jobs = craf.n + vegfr2.n
-    print(format_summary([craf, vegfr2], shared, n_jobs))
+    n_jobs = sum(r.n for r in refs)
+    print(format_summary(refs, shared, n_jobs))
     print()
     print("ไฟล์ที่เขียน")
-    print("  {}  ({:,} ลิแกนด์ที่ต้องเตรียม pdbqt)".format(
-        out_dir / "reference_ligands.csv", len(ligands)))
-    print("  {}  ({:,} งาน)".format(wl_dir / "reference_craf.csv", craf.n))
-    print("  {}  ({:,} งาน)".format(wl_dir / "reference_vegfr2.csv", vegfr2.n))
-    print("  {}".format(out_dir / "funnel_reference_craf.csv"))
-    print("  {}".format(out_dir / "funnel_reference_vegfr2.csv"))
-    if shared:
-        print("  {}".format(out_dir / "reference_shared.csv"))
+    print("  {}  ({:,} ลิแกนด์ที่ต้องเตรียม pdbqt)".format(lig_path, len(ligands)))
+    for path, n in written:
+        print("  {}  ({:,} งาน)".format(path, n))
+    if which_set != 1:
+        print()
+        print("นำเข้าฐานข้อมูลด้วย")
+        print("  python -m src.cli load-reference \\")
+        print("      --ligands {} \\".format(lig_path))
+        print("      --worklists {}".format(" ".join(p for p, _n in written)))
     return 0
 
 

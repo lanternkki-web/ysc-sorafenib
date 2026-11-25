@@ -671,3 +671,149 @@ def test_missing_table_lists_where_it_looked(tmp_path, monkeypatch):
     for d in DEFAULT_SEARCH_DIRS:
         assert str(Path(d)) in msg, "ต้องบอกด้วยว่าหาที่ {} มาแล้ว".format(d)
     assert "etl-chembl" in msg
+
+
+# ===========================================================================
+# 🔴 ชุดโครงสร้างที่ 2 (สำหรับ CRR)
+#
+# CRR วัดว่าอันดับเปลี่ยนไปแค่ไหนเมื่อเปลี่ยนโครงสร้างโปรตีน
+# จึงต้องให้ "ทุกอย่างเหมือนเดิมยกเว้นโครงสร้าง" ไม่งั้นค่าที่ได้จะปนกัน
+# สองเรื่อง แล้วแยกไม่ออกว่าอันดับเปลี่ยนเพราะอะไร
+# ===========================================================================
+
+from src.reference_set import receptor_not_ready            # noqa: E402
+
+
+def test_receptor_without_a_box_is_not_ready():
+    """
+    🔴 มีอยู่ใน config ไม่ได้แปลว่าใช้ได้
+
+    craf_9o0v ถูกเขียนไว้ใน config ตั้งแต่ต้นเพื่อวางแผน แต่ center/size
+    ยังเป็น null ถ้าปล่อยให้สร้าง worklist ไปด้วย งานทุกชิ้นจะล้มเหลว
+    ตอน dock หลังจากผู้ใช้สั่งรันทิ้งไว้ข้ามคืนไปแล้ว
+    """
+    why = receptor_not_ready("craf_9o0v", {
+        "center": None, "size": None, "pdbqt": "receptors/craf_9o0v.pdbqt"})
+    assert why is not None
+    assert "กล่อง" in why
+
+
+def test_receptor_without_a_file_is_not_ready(tmp_path):
+    why = receptor_not_ready("x", {
+        "center": [0, 0, 0], "size": [20, 20, 20],
+        "pdbqt": str(tmp_path / "ไม่มีไฟล์นี้.pdbqt")})
+    assert why is not None and "ไม่พบไฟล์" in why
+
+
+def test_receptor_with_box_and_file_is_ready(tmp_path):
+    f = tmp_path / "r.pdbqt"
+    f.write_text("x", encoding="utf-8")
+    assert receptor_not_ready("x", {
+        "center": [1.0, 2.0, 3.0], "size": [20, 20, 20],
+        "pdbqt": str(f)}) is None
+
+
+def test_real_config_set2_craf_is_not_ready_but_vegfr2_is():
+    """
+    สถานะจริงของโครงงาน ณ ตอนนี้: VEGFR2 มีโครงสร้างผลึกสองตัว
+    แต่ C-RAF มีแค่ homology model ตัวเดียว จึงทำ CRR ได้เฉพาะ VEGFR2
+    เทสต์นี้จะแดงทันทีถ้าวันหนึ่งมีคนเตรียม craf_9o0v เสร็จ
+    ซึ่งเป็นสัญญาณให้กลับมาเปิดใช้งาน ไม่ใช่ความผิดพลาด
+    """
+    recs = CONFIG["receptors"]
+    assert receptor_not_ready("craf_9o0v", recs["craf_9o0v"]) is not None
+    assert receptor_not_ready("vegfr2_3wzd", recs["vegfr2_3wzd"]) is None
+
+
+def _tiny_table(path, n=12, seed=0):
+    """
+    ตาราง IC50 เล็ก ๆ สำหรับเทสต์
+
+    🔴 ห้ามใช้ไฟล์ ChEMBL จริงในเทสต์ที่เรียก main()
+    ไฟล์จริงมี 650 สารต่อเป้าหมาย การปรับมาตรฐานด้วย RDKit ใช้เวลานาน
+    เรียกไม่กี่ครั้งก็ทำให้ชุดเทสต์ทั้งชุดช้าเกินกว่าจะรันบ่อย ๆ
+    แล้วคนจะเลิกรันเทสต์ ซึ่งแย่กว่าการมีเทสต์ที่ครอบคลุมน้อยลงนิดหน่อย
+    """
+    import itertools
+    subs = ["F", "Cl", "C", "OC", "N", "Br", "CC", "O", "C#N", "CO", "I", "CCC"]
+    rows = []
+    for i in range(n):
+        smi = "c1ccc({})cc1NC(=O)Nc1ccc({})cc1".format(
+            subs[i % len(subs)], subs[(i * 5 + seed) % len(subs)])
+        rows.append({"canonical_smiles": smi,
+                     "pIC50": round(4.5 + i * 0.4, 2),
+                     "molecule_chembl_id": "CHEMBL{}{:03d}".format(seed, i)})
+    fields = ["canonical_smiles", "pIC50", "molecule_chembl_id"]
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=fields)
+        w.writeheader()
+        w.writerows(rows)
+    return path
+
+
+def _run_ref(tmp_path, out, wl, extra=()):
+    from src.reference_set import main as ref_main
+    craf = _tiny_table(tmp_path / "RAF1_reference_set.csv", seed=1)
+    kdr = _tiny_table(tmp_path / "KDR_reference_set.csv", seed=2)
+    args = ["--craf", str(craf), "--vegfr2", str(kdr),
+            "--out-dir", str(out), "--worklist-dir", str(wl), *extra]
+    return ref_main(args)
+
+
+def test_set2_uses_exactly_the_same_compounds_as_set1(tmp_path):
+    """
+    🔴 ข้อที่สำคัญที่สุดของ CRR
+
+    ถ้าชุดที่ 2 เลือกสารอ้างอิงคนละชุด ค่า CRR จะปนกันระหว่าง
+    "โครงสร้างต่างกัน" กับ "ชุดสารอ้างอิงต่างกัน" แล้วตีความไม่ได้เลย
+    """
+    out, wl = tmp_path / "o", tmp_path / "w"
+    assert _run_ref(tmp_path, out, wl) == 0
+    assert _run_ref(tmp_path, out, wl, ["--set", "2"]) == 0
+
+    def ligand_ids(path):
+        with open(path, newline="", encoding="utf-8") as fh:
+            return [r["ligand_id"] for r in csv.DictReader(fh)]
+
+    one = ligand_ids(wl / "reference_vegfr2.csv")
+    two = ligand_ids(wl / "reference_vegfr2_set2.csv")
+    assert one and one == two, "ชุดที่ 2 ต้องใช้สารชุดเดียวกับชุดที่ 1 เป๊ะ"
+
+
+def test_set2_points_at_the_second_receptor(tmp_path):
+    out, wl = tmp_path / "o", tmp_path / "w"
+    assert _run_ref(tmp_path, out, wl, ["--set", "2"]) == 0
+    with open(wl / "reference_vegfr2_set2.csv", newline="",
+              encoding="utf-8") as fh:
+        receptors = {r["receptor"] for r in csv.DictReader(fh)}
+    assert receptors == {"vegfr2_3wzd"}
+
+
+def test_set1_still_points_at_the_first_receptor(tmp_path):
+    out, wl = tmp_path / "o", tmp_path / "w"
+    assert _run_ref(tmp_path, out, wl) == 0
+    with open(wl / "reference_vegfr2.csv", newline="", encoding="utf-8") as fh:
+        assert {r["receptor"] for r in csv.DictReader(fh)} == {"vegfr2_4asd"}
+
+
+def test_set2_filenames_do_not_overwrite_set1(tmp_path):
+    """ไฟล์ของสองชุดต้องอยู่คนละชื่อ ไม่งั้นรันชุดที่ 2 แล้วชุดที่ 1 หาย"""
+    out, wl = tmp_path / "o", tmp_path / "w"
+    assert _run_ref(tmp_path, out, wl) == 0
+    assert _run_ref(tmp_path, out, wl, ["--set", "2"]) == 0
+    for name in ("reference_vegfr2.csv", "reference_vegfr2_set2.csv"):
+        assert (wl / name).exists(), name
+    for name in ("reference_ligands.csv", "reference_ligands_set2.csv"):
+        assert (out / name).exists(), name
+
+
+def test_set2_skips_the_target_without_a_usable_receptor(tmp_path, capsys):
+    """
+    C-RAF ไม่มี receptor ชุดที่ 2 ที่ใช้ได้ ต้องข้ามและบอกเหตุผล
+    ไม่ใช่ล้มทั้งคำสั่ง เพราะครึ่งที่ทำได้ยังมีความหมายทางวิทยาศาสตร์
+    """
+    out, wl = tmp_path / "o", tmp_path / "w"
+    assert _run_ref(tmp_path, out, wl, ["--set", "2"]) == 0
+    text = capsys.readouterr().out
+    assert "ข้าม craf_9o0v" in text
+    assert not (wl / "reference_craf_set2.csv").exists()
