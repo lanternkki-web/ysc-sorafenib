@@ -1,3 +1,3 @@
-step14d (2026-11-25)
-493 tests
-fix: merge-db ไม่นับผลที่นำเข้าว่าเป็นการ dock ซ้ำ
+step15a (2026-11-25)
+523 tests
+add: src/baselines.py — วิธีเปรียบเทียบ 5 วิธี (ข้อ 9)
