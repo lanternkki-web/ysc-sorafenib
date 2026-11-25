@@ -60,6 +60,7 @@ STEPS: list[tuple[str, str, str]] = [
     ("evaluate",   "src.evaluate",  "ตอนที่ 10 — ตัดสินด้วยเกณฑ์จากข้างนอก (ฤทธิ์จริง + CRR)"),
     ("mmp",        "src.mmp",       "ตอนที่ 11 — การแทนที่หมู่ไหนทำให้เลือกจำเพาะดีขึ้น"),
     ("figures",    "src.figures",   "ตอนที่ 12 — สร้างรูปสำหรับโปสเตอร์จากไฟล์ผลลัพธ์จริง"),
+    ("dashboard",  "src.dashboard", "ตอนที่ 13 — หน้าเว็บสำรวจผล เปิดได้โดยไม่ต้องต่อเน็ต"),
     ("doctor",     "src.cli",       "ตรวจสภาพแวดล้อมของเครื่องนี้ (รันก่อนเริ่มงานบนเครื่องใหม่)"),
 ]
 
@@ -83,6 +84,7 @@ REQUIRED_PACKAGES = [
     ("pandas", None),
     ("scikit-learn", None),
     ("matplotlib", None),
+    ("plotly", None),
     ("psutil", None),
     ("pyyaml", None),
     ("pytest", None),
@@ -298,6 +300,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
 
     if command == "validation-set":
         from .validation_set import main as m
+        return m(list(rest))
+
+    if command == "dashboard":
+        from .dashboard import main as m
         return m(list(rest))
 
     if command == "figures":
