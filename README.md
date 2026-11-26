@@ -7,23 +7,55 @@ Derivatives against C-RAF and VEGFR2 through Scaffold-Based Molecular Generation
 
 ## สถานะการพัฒนา
 
-| ข้อ | โมดูล | สถานะ |
-|-----|-------|--------|
-| 0 | โครงสร้างโปรเจกต์ + `config.yaml` + `src/cli.py` | ✅ เสร็จ |
-| 1 | `src/db.py` — คิวงาน + cache + provenance | ✅ เสร็จ |
-| 2 | `standardize` / `filters` / `funnel` | ✅ เสร็จ |
-| 2 | `generate` (CReM + import CSV เดิม) | ✅ เสร็จ |
-| 3 | `select` — MaxMinPicker | ✅ เสร็จ |
-| 4 | `etl_chembl` | ✅ เสร็จ |
-| 5 | `dock` / `worker` / `benchmark` | ✅ เสร็จ |
-| 6 | `surrogate` — RF + ความไม่แน่นอน + delta แบบ conformal | ✅ เสร็จ |
-| 7 | `cascade` + active learning — เทียบ 5 กลยุทธ์ | ✅ เสร็จ |
-| 8 | `rank` — percentile / RSPI / Pareto / อันดับสุดท้าย | ✅ เสร็จ |
-| 9 | `baselines` | ⬜ |
-| 10 | `evaluate` | ⬜ |
-| 11 | `mmp` | ⬜ |
-| 12 | `figures` | ⬜ |
-| 13 | `dashboard` | ⬜ |
+**โค้ด** = เขียนครบและมีเทสต์คุม  **ผลจริง** = รันบนข้อมูลของโครงงานแล้ว
+
+| ข้อ | โมดูล | โค้ด | ผลจริง |
+|-----|-------|------|--------|
+| 0 | โครงสร้างโปรเจกต์ + `config.yaml` + `src/cli.py` | ✅ | ✅ |
+| 1 | `src/db.py` — คิวงาน + cache + provenance | ✅ | ✅ 7,944 งาน |
+| 2 | `standardize` / `filters` / `funnel` | ✅ | ✅ |
+| 2 | `generate` (CReM + import CSV เดิม) | ✅ | ✅ 3,322 ตัว |
+| 3 | `select` — MaxMinPicker | ✅ | ✅ |
+| 4 | `etl_chembl` / `reference-set` / `load-reference` | ✅ | ✅ 1,298 สารอ้างอิง |
+| 5 | `dock` / `worker` / `benchmark` / `split-work` | ✅ | ✅ 7,936 คะแนน |
+| 6 | `surrogate` — RF + ความไม่แน่นอน + delta แบบ conformal | ✅ | ✅ 6,644 ค่าทำนาย |
+| 7 | `cascade` + active learning — เทียบ 5 กลยุทธ์ | ✅ | ✅ |
+| 8 | `add-parent` + `rank` — percentile / RSPI / Pareto | ✅ | ✅ ผ่านเกณฑ์ 177 ตัว |
+| 9 | `baselines` — เทียบ 5 วิธีบนกลุ่มเดียวกัน | ✅ | ✅ |
+| — | `validation-set` — ชุดตรวจจาก IC50 ที่วัดจริง | ✅ | ⬜ ต้องรัน + dock ~86 งาน |
+| 10 | `evaluate` — ตัดสินด้วยเกณฑ์จากข้างนอก | ✅ | ⬜ รอ `validation-set` |
+| 11 | `mmp` — การแทนที่หมู่ไหนช่วยเรื่องเลือกจำเพาะ | ✅ | ⬜ ยังไม่ได้รัน |
+| 12 | `figures` — 9 รูปสำหรับโปสเตอร์ | ✅ | ⬜ ยังไม่ได้รัน |
+| 13 | `dashboard` — หน้าเว็บสำรวจผล | ✅ | ⬜ ยังไม่ได้รัน |
+
+ลำดับที่เหลือ — รันบนเครื่องเดียวก็ได้ ไม่ต้องแบ่งสองเครื่อง
+
+```
+python -m src.cli validation-set
+```
+
+```
+python -m src.cli dock
+```
+
+```
+python -m src.cli evaluate
+```
+
+```
+python -m src.cli mmp
+```
+
+```
+python -m src.cli figures --all
+```
+
+```
+python -m src.cli dashboard
+```
+
+> 🔴 ข้อ 12 กับ 13 ต้องมี `matplotlib` และ `plotly` ก่อน ถ้าติดตั้งเครื่องไว้
+> ตั้งแต่ก่อนหน้านี้ ให้รันคำสั่งติดตั้งในหัวข้อถัดไปซ้ำอีกครั้ง
 
 ---
 
