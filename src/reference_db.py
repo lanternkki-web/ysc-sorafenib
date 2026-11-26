@@ -151,6 +151,8 @@ def load_reference_ligands(
     config: Mapping[str, Any],
     run_id: int,
     worklists: Sequence[str | Path] | None = None,
+    source: str = "reference",
+    selected_by: str = "reference_set",
 ) -> ReferenceLoadReport:
     """
     เพิ่มสารอ้างอิงเข้าตาราง molecules และ structures คืนรายงาน
@@ -187,7 +189,7 @@ def load_reference_ligands(
         else:
             mol_id = db.add_molecule(
                 smiles=std.smiles, inchikey=std.inchikey,
-                source="reference", run_id=run_id)
+                source=source, run_id=run_id)
             report.loaded += 1
 
         structure_by_ligand[lig_id] = db.add_structure(
@@ -196,7 +198,8 @@ def load_reference_ligands(
 
     if worklists:
         _enqueue_from_worklists(
-            db, worklists, structure_by_ligand, config, report)
+            db, worklists, structure_by_ligand, config, report,
+            selected_by=selected_by)
 
     return report
 
@@ -207,6 +210,7 @@ def _enqueue_from_worklists(
     structure_by_ligand: Mapping[str, int],
     config: Mapping[str, Any],
     report: ReferenceLoadReport,
+    selected_by: str = "reference_set",
 ) -> None:
     """
     สร้างคิวงานโดยจับคู่สารอ้างอิงกับ receptor ของเป้าหมายตัวเองเท่านั้น
@@ -236,7 +240,7 @@ def _enqueue_from_worklists(
             seed=int(dcfg["seed"]),
             vina_version=vina_version,
             al_round=0,
-            selected_by="reference_set",
+            selected_by=selected_by,
         )
         report.jobs_created += int(created)
         report.jobs_already_present += int(not created)

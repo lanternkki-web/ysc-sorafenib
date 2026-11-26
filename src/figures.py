@@ -1,0 +1,709 @@
+# -*- coding: utf-8 -*-
+"""
+figures.py — ตอนที่ 12: รูปสำหรับโปสเตอร์
+
+ทำไมต้องเป็นโค้ด ไม่ใช่วาดเอง
+---------------------------------------------------------------------------
+รูปในโปสเตอร์คือสิ่งที่กรรมการดูก่อนอ่านอะไรทั้งนั้น ถ้าตัวเลขในรูป
+ไม่ตรงกับตัวเลขในรายงาน จะอธิบายไม่ได้เลยว่าอันไหนถูก
+
+ไฟล์นี้จึงอ่านตัวเลขจาก **ไฟล์ผลลัพธ์จริงเท่านั้น** ไม่มีเลขไหนพิมพ์ลงในโค้ด
+ถ้าข้อมูลเปลี่ยน รูปเปลี่ยนตาม ถ้าข้อมูลยังไม่มี รูปนั้นถูกข้ามพร้อมบอกเหตุผล
+ไม่ใช่วาดรูปเปล่าที่ดูเหมือนมีข้อมูล
+
+🔴 ภาษาในรูปเป็นภาษาอังกฤษ
+---------------------------------------------------------------------------
+ไม่ใช่เพราะเลือกตามใจ แต่เพราะ matplotlib ต้องมีฟอนต์ที่มีอักขระไทย
+ถ้าเครื่องไหนไม่มี ตัวอักษรจะกลายเป็นกล่องสี่เหลี่ยมทั้งแผ่น และจะรู้ตัว
+ก็ตอนพิมพ์โปสเตอร์ออกมาแล้ว
+
+ป้ายอังกฤษทำให้รูปออกมาเหมือนกันทุกเครื่อง ซึ่งตรงกับหลักการทำซ้ำได้
+ของโครงงานนี้ และเป็นธรรมเนียมปกติของรูปวิทยาศาสตร์อยู่แล้ว
+คำอธิบายใต้รูป (caption) ในโปสเตอร์เขียนภาษาไทยได้ตามปกติ
+
+ใช้งาน
+---------------------------------------------------------------------------
+    python -m src.cli figures --all
+    python -m src.cli figures --only pareto
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+# สีที่ใช้ทั้งชุด — กำหนดที่เดียวเพื่อให้ทุกรูปเข้ากัน
+COLOR_CRAF = "#1b6ca8"        # น้ำเงิน — เป้าหมายที่อยากให้จับแน่น
+COLOR_VEGFR2 = "#c0392b"      # แดง — เป้าหมายที่อยากให้จับหลวม
+COLOR_PARENT = "#e67e22"      # ส้ม — ซอราเฟนิบ จุดอ้างอิง
+COLOR_FRONT = "#16a085"       # เขียว — Pareto front
+COLOR_MUTED = "#95a5a6"
+
+
+@dataclass
+class FigureResult:
+    name: str
+    written: list[str] = field(default_factory=list)
+    skipped_reason: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.skipped_reason is None
+
+
+class MissingData(Exception):
+    """ข้อมูลที่รูปนี้ต้องใช้ยังไม่มี — ข้ามไป ไม่ใช่ความผิดพลาด"""
+
+
+# ===========================================================================
+# ตัวช่วยอ่านข้อมูล
+# ===========================================================================
+
+def read_json(path: Path) -> Any:
+    if not path.exists():
+        raise MissingData("ไม่พบ {}".format(path))
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def read_csv_rows(path: Path) -> list[dict[str, str]]:
+    if not path.exists():
+        raise MissingData("ไม่พบ {}".format(path))
+    with open(path, newline="", encoding="utf-8-sig") as fh:
+        rows = list(csv.DictReader(fh))
+    if not rows:
+        raise MissingData("{} ว่าง".format(path))
+    return rows
+
+
+def as_float(value: Any, default: float | None = None) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        if default is None:
+            raise MissingData("ค่าตัวเลขอ่านไม่ได้: {!r}".format(value))
+        return default
+
+
+def setup_style() -> None:
+    """ตั้งค่ารูปแบบร่วมของทุกรูป"""
+    import matplotlib
+    matplotlib.use("Agg")                 # ไม่ต้องมีหน้าจอ
+    import matplotlib.pyplot as plt
+
+    plt.rcParams.update({
+        "figure.dpi": 110,
+        "savefig.dpi": 300,
+        "font.size": 10,
+        "axes.titlesize": 12,
+        "axes.labelsize": 10,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.grid": True,
+        "grid.alpha": 0.25,
+        "legend.frameon": False,
+        "figure.autolayout": True,
+    })
+
+
+# ===========================================================================
+# 🔴 กันอักษรที่ฟอนต์วาดไม่ได้
+#
+# ไฟล์ผลลัพธ์หลายไฟล์มีข้อความภาษาไทย (เช่นชื่อชั้นใน funnel) ถ้าเอามา
+# ใส่รูปตรง ๆ จะกลายเป็นกล่องสี่เหลี่ยม และจะรู้ตัวตอนพิมพ์โปสเตอร์แล้ว
+#
+# จึงมีสองชั้นป้องกัน:
+#   1. ตารางแปลชื่อชั้นที่รู้จัก เป็นภาษาอังกฤษ
+#   2. ตรวจตอนบันทึกว่ามีอักขระที่ฟอนต์ไม่มีหรือไม่ ถ้ามีให้ล้มทันที
+#      ไม่ใช่เตือนแล้วบันทึกต่อ เพราะคำเตือนจะถูกมองข้ามเสมอ
+# ===========================================================================
+
+STAGE_LABELS = {
+    "นำเข้าจากไฟล์เดิม": "imported",
+    "อ่าน SMILES ได้": "valid SMILES",
+    "ปรับมาตรฐานผ่าน": "standardized",
+    "แกน diaryl urea ยังอยู่": "scaffold intact",
+    "ไม่ซ้ำ (InChIKey)": "unique (InChIKey)",
+    "Lipinski (ผิดไม่เกิน 1 ข้อ)": "Lipinski (<=1 violation)",
+    "ไม่ติด PAINS": "no PAINS alert",
+    "ไม่ติด Brenk": "no Brenk alert",
+    "read_chembl": "read from ChEMBL",
+    "standardize": "standardized",
+    "dedupe_inchikey": "unique (InChIKey)",
+    "stratified_sample": "stratified sample",
+    "exclude_heldout": "held-out removed",
+}
+
+
+def label_for(raw: str) -> str:
+    """แปลชื่อชั้นเป็นอังกฤษ ถ้าไม่รู้จักและมีอักษรนอก ASCII ให้แทนด้วยชื่อกลาง"""
+    text = (raw or "").strip()
+    if text in STAGE_LABELS:
+        return STAGE_LABELS[text]
+    if all(ord(ch) < 128 for ch in text):
+        return text
+    return "stage"
+
+
+def assert_renderable(fig) -> None:
+    """
+    🔴 ล้มทันทีถ้ารูปมีอักขระที่ฟอนต์วาดไม่ได้
+
+    matplotlib แค่เตือนแล้ววาดกล่องสี่เหลี่ยมแทน ซึ่งผ่านไปจนถึงโปสเตอร์ได้
+    เทสต์นี้ทำให้ความผิดพลาดนั้นกลายเป็นข้อผิดพลาดที่มองข้ามไม่ได้
+    """
+    import warnings
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        fig.canvas.draw()
+    missing = [str(w.message) for w in caught
+               if "missing from font" in str(w.message)]
+    if missing:
+        raise MissingData(
+            "รูปนี้มีอักขระที่ฟอนต์วาดไม่ได้ ({} แบบ) — "
+            "ถ้าปล่อยไว้จะกลายเป็นกล่องสี่เหลี่ยมบนโปสเตอร์\n  {}"
+            .format(len(missing), missing[0][:120]))
+
+
+# ===========================================================================
+# รูปที่ 1 — ลำดับการคัดกรองไลบรารี
+# ===========================================================================
+
+def fig_funnel(ctx: Mapping[str, Path]):
+    """จำนวนโมเลกุลที่เหลือหลังแต่ละชั้นของการคัดกรอง"""
+    import matplotlib.pyplot as plt
+
+    rows = read_csv_rows(ctx["processed"] / "funnel_library.csv")
+    stages = [label_for(r["stage"]) for r in rows]
+    n_in = [as_float(r["n_in"]) for r in rows]
+    n_out = [as_float(r["n_out"]) for r in rows]
+
+    fig, ax = plt.subplots(figsize=(7.5, 4.2))
+    y = range(len(stages))
+    ax.barh(list(y), n_in, color=COLOR_MUTED, alpha=0.45, label="entering")
+    ax.barh(list(y), n_out, color=COLOR_CRAF, label="passing")
+    for i, (a, b) in enumerate(zip(n_in, n_out)):
+        removed = a - b
+        if removed > 0:
+            ax.text(a + max(n_in) * 0.01, i, "-{:,.0f}".format(removed),
+                    va="center", fontsize=8, color=COLOR_VEGFR2)
+    ax.set_yticks(list(y))
+    ax.set_yticklabels(stages)
+    ax.invert_yaxis()
+    ax.set_xlabel("molecules")
+    ax.set_title("Library filtering funnel")
+    ax.legend(loc="lower right")
+    return fig
+
+
+# ===========================================================================
+# รูปที่ 2 — พื้นที่ทางเคมีของไลบรารี
+# ===========================================================================
+
+def fig_properties(ctx: Mapping[str, Path]):
+    """MW กับ cLogP ของไลบรารี พร้อมตำแหน่งซอราเฟนิบและเส้นเกณฑ์ Lipinski"""
+    import matplotlib.pyplot as plt
+
+    rows = read_csv_rows(ctx["processed"] / "library_all_annotated.csv")
+    config = ctx["config"]
+    parent_key = config["chemistry"]["reference_ligand"]["expected_inchikey"]
+    limits = config["filters"]["lipinski"]
+
+    mw, logp, parent = [], [], None
+    for r in rows:
+        try:
+            x, y = float(r["MW"]), float(r["cLogP"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        mw.append(x)
+        logp.append(y)
+        if r.get("inchikey") == parent_key:
+            parent = (x, y)
+
+    if not mw:
+        raise MissingData("ไม่มีค่า MW/cLogP ที่อ่านได้")
+
+    fig, ax = plt.subplots(figsize=(6.4, 5.0))
+    ax.scatter(mw, logp, s=7, alpha=0.30, color=COLOR_CRAF, linewidths=0,
+               label="derivatives (n={:,})".format(len(mw)))
+    ax.axvline(float(limits["max_mw"]), color=COLOR_MUTED, ls="--", lw=1)
+    ax.axhline(float(limits["max_logp"]), color=COLOR_MUTED, ls="--", lw=1)
+    ax.text(float(limits["max_mw"]), min(logp), " MW limit",
+            fontsize=8, color=COLOR_MUTED, rotation=90, va="bottom")
+    ax.text(min(mw), float(limits["max_logp"]), " cLogP limit",
+            fontsize=8, color=COLOR_MUTED, va="bottom")
+    if parent is not None:
+        ax.scatter([parent[0]], [parent[1]], s=90, marker="*",
+                   color=COLOR_PARENT, edgecolor="black", linewidths=0.5,
+                   zorder=5, label="sorafenib")
+    ax.set_xlabel("molecular weight (Da)")
+    ax.set_ylabel("cLogP")
+    ax.set_title("Chemical space of the derivative library")
+    ax.legend(loc="best")
+    return fig
+
+
+# ===========================================================================
+# รูปที่ 3 — การกระจายของคะแนน docking
+# ===========================================================================
+
+def fig_scores(ctx: Mapping[str, Path]):
+    """คะแนนของสองเป้าหมาย พร้อมเส้นของซอราเฟนิบ"""
+    import matplotlib.pyplot as plt
+
+    rows = read_csv_rows(ctx["processed"] / "ranking.csv")
+    summary = read_json(ctx["processed"] / "ranking_summary.json")
+    parent_key = ctx["config"]["chemistry"]["reference_ligand"]["expected_inchikey"]
+
+    craf = [as_float(r["affinity_craf"], 0.0) for r in rows]
+    vegfr2 = [as_float(r["affinity_vegfr2"], 0.0) for r in rows]
+    parent = next((r for r in rows if r.get("inchikey") == parent_key), None)
+
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 4.0), sharey=True)
+    for ax, values, color, label, key in (
+        (axes[0], craf, COLOR_CRAF, "C-RAF", "affinity_craf"),
+        (axes[1], vegfr2, COLOR_VEGFR2, "VEGFR2", "affinity_vegfr2"),
+    ):
+        ax.hist(values, bins=45, color=color, alpha=0.80)
+        if parent is not None:
+            x = as_float(parent[key], 0.0)
+            ax.axvline(x, color=COLOR_PARENT, lw=2)
+            ax.text(x, ax.get_ylim()[1] * 0.95, " sorafenib {:.2f}".format(x),
+                    color=COLOR_PARENT, fontsize=8, va="top")
+        ax.set_xlabel("Vina affinity (kcal/mol)")
+        ax.set_title("{}  ({})".format(
+            label, summary.get("receptor_craf" if label == "C-RAF"
+                               else "receptor_vegfr2", "")))
+    axes[0].set_ylabel("molecules")
+    fig.suptitle("Docking score distributions (n={:,})".format(len(rows)))
+    return fig
+
+
+# ===========================================================================
+# รูปที่ 4 — Pareto front  (รูปหลักของโครงงาน)
+# ===========================================================================
+
+def fig_pareto(ctx: Mapping[str, Path]):
+    """
+    เปอร์เซ็นไทล์สองแกน พร้อม Pareto front และเกณฑ์เทียบซอราเฟนิบ
+
+    รูปนี้คือหัวใจของโครงงาน — แสดงว่าปัญหานี้มีการแลกได้แลกเสียจริง
+    และวิธีของเราเลือกตัวที่อยู่บนขอบของการแลกนั้น
+    """
+    import matplotlib.pyplot as plt
+
+    rows = read_csv_rows(ctx["processed"] / "ranking.csv")
+    summary = read_json(ctx["processed"] / "ranking_summary.json")
+
+    sx = as_float(summary["sorafenib_percentile_craf"])
+    sy = as_float(summary["sorafenib_percentile_vegfr2"])
+
+    others_x, others_y, front_x, front_y, pass_x, pass_y = [], [], [], [], [], []
+    for r in rows:
+        x = as_float(r["percentile_craf"], 0.0)
+        y = as_float(r["percentile_vegfr2"], 0.0)
+        if str(r.get("front_rank", "0")) == "1":
+            front_x.append(x)
+            front_y.append(y)
+        elif str(r.get("passes", "0")) == "1":
+            pass_x.append(x)
+            pass_y.append(y)
+        else:
+            others_x.append(x)
+            others_y.append(y)
+
+    fig, ax = plt.subplots(figsize=(6.8, 5.6))
+    # บริเวณที่ดีกว่าซอราเฟนิบทั้งสองด้าน
+    ax.axhspan(0, sy, xmin=sx / 100.0, color=COLOR_FRONT, alpha=0.07)
+    ax.scatter(others_x, others_y, s=6, alpha=0.22, color=COLOR_MUTED,
+               linewidths=0, label="other derivatives (n={:,})".format(len(others_x)))
+    ax.scatter(pass_x, pass_y, s=14, alpha=0.65, color=COLOR_CRAF,
+               linewidths=0, label="passes both criteria (n={:,})".format(len(pass_x)))
+    ax.scatter(front_x, front_y, s=70, color=COLOR_FRONT, edgecolor="black",
+               linewidths=0.6, zorder=4,
+               label="Pareto front (n={:,})".format(len(front_x)))
+    ax.scatter([sx], [sy], s=160, marker="*", color=COLOR_PARENT,
+               edgecolor="black", linewidths=0.6, zorder=5, label="sorafenib")
+    ax.axvline(sx, color=COLOR_PARENT, ls="--", lw=1, alpha=0.7)
+    ax.axhline(sy, color=COLOR_PARENT, ls="--", lw=1, alpha=0.7)
+
+    ax.set_xlabel("C-RAF percentile  (higher = binds more tightly)")
+    ax.set_ylabel("VEGFR2 percentile  (lower = more selective)")
+    ax.set_title("Selectivity landscape of {:,} derivatives".format(len(rows)))
+    ax.legend(loc="upper left", fontsize=8)
+    ax.set_xlim(-2, 102)
+    ax.set_ylim(-2, 102)
+    return fig
+
+
+# ===========================================================================
+# รูปที่ 5 — การเปรียบเทียบกลยุทธ์ active learning
+# ===========================================================================
+
+def fig_active_learning(ctx: Mapping[str, Path]):
+    """งบประมาณ docking เทียบกับ recall ของแต่ละกลยุทธ์"""
+    import matplotlib.pyplot as plt
+
+    data = read_json(ctx["processed"] / "al_comparison.json")
+    results = data.get("results") or []
+    if not results:
+        raise MissingData("al_comparison.json ไม่มีผลของกลยุทธ์ใดเลย")
+
+    fig, ax = plt.subplots(figsize=(7.2, 4.6))
+    palette = [COLOR_CRAF, COLOR_FRONT, COLOR_PARENT, COLOR_VEGFR2, "#8e44ad"]
+    for i, entry in enumerate(results):
+        budgets = entry.get("budgets") or []
+        recall = entry.get("recall") or []
+        if not budgets or len(budgets) != len(recall):
+            continue
+        ax.plot(budgets, recall, marker="o", ms=4,
+                color=palette[i % len(palette)], label=entry.get("strategy", "?"))
+
+    n_scored = data.get("n_scored")
+    if n_scored:
+        ax.axvline(float(n_scored), color=COLOR_MUTED, ls=":", lw=1)
+        ax.text(float(n_scored), ax.get_ylim()[0],
+                " full library ({:,})".format(int(n_scored)),
+                fontsize=8, color=COLOR_MUTED, va="bottom", ha="right",
+                rotation=90)
+
+    ax.set_xlabel("molecules docked (budget)")
+    ax.set_ylabel("recall@{}".format(data.get("k", "K")))
+    ax.set_title("Active learning: which strategy finds the best molecules first")
+    ax.legend(loc="lower right", fontsize=8)
+    return fig
+
+
+# ===========================================================================
+# รูปที่ 6 — วิธีเปรียบเทียบ
+# ===========================================================================
+
+def fig_baselines(ctx: Mapping[str, Path]):
+    """สัดส่วนที่ผ่านเกณฑ์ของแต่ละวิธี ที่ค่า K ต่าง ๆ"""
+    import matplotlib.pyplot as plt
+
+    data = read_json(ctx["processed"] / "baselines.json")
+    selections = data.get("selections") or []
+    if not selections:
+        raise MissingData("baselines.json ไม่มีผลการเลือก")
+
+    k_values = sorted({int(s["k"]) for s in selections})
+    # รวม weighted_sum ให้เหลือตัวที่ดีที่สุด เพื่อไม่ให้กราฟรก
+    best: dict[str, dict[int, float]] = {}
+    for s in selections:
+        k = int(s["k"])
+        frac = s["n_passing"] / s["k"] if s["k"] else 0.0
+        name = s["method"]
+        if name == "weighted_sum":
+            name = "weighted_sum (best w)"
+            prev = best.setdefault(name, {}).get(k, -1.0)
+            if frac <= prev:
+                continue
+        best.setdefault(name, {})[k] = frac
+
+    order = sorted(best, key=lambda n: -max(best[n].values()))
+    fig, ax = plt.subplots(figsize=(8.2, 4.6))
+    width = 0.8 / max(1, len(order))
+    for i, name in enumerate(order):
+        xs = [j + i * width for j in range(len(k_values))]
+        ys = [best[name].get(k, 0.0) for k in k_values]
+        ax.bar(xs, ys, width=width, label=name)
+    ax.set_xticks([j + 0.4 - width / 2 for j in range(len(k_values))])
+    ax.set_xticklabels(["K={}".format(k) for k in k_values])
+    ax.set_ylabel("fraction passing both criteria")
+    ax.set_ylim(0, 1.05)
+    ax.set_title("Selection methods compared on the same pool")
+    ax.legend(fontsize=8, ncol=2)
+    fig.text(0.01, 0.01,
+             "Note: this criterion is defined by our own method and favours it. "
+             "See the evaluation figure for an external criterion.",
+             fontsize=7, color=COLOR_VEGFR2)
+    return fig
+
+
+# ===========================================================================
+# รูปที่ 7 — การตัดสินด้วยเกณฑ์จากข้างนอก
+# ===========================================================================
+
+def fig_evaluation(ctx: Mapping[str, Path]):
+    """Recall@K เทียบฤทธิ์จริง พร้อมช่วงความเชื่อมั่น และเส้นฐานสุ่ม"""
+    import matplotlib.pyplot as plt
+
+    data = read_json(ctx["processed"] / "evaluation.json")
+    recall = data.get("recall") or {}
+    if not recall:
+        raise MissingData("evaluation.json ยังไม่มีผล Recall@K")
+
+    k_values = sorted({int(k) for ks in recall.values() for k in ks})
+    if not k_values:
+        raise MissingData("evaluation.json ไม่มีค่า K")
+    k = k_values[0]
+
+    items = []
+    for name, ks in recall.items():
+        entry = ks.get(str(k))
+        if entry is None:
+            continue
+        items.append((name, entry))
+    items.sort(key=lambda kv: -kv[1]["value"])
+
+    names = [n for n, _e in items]
+    values = [e["value"] for _n, e in items]
+    los = [max(0.0, e["value"] - e["lo"]) if e["lo"] == e["lo"] else 0.0
+           for _n, e in items]
+    his = [max(0.0, e["hi"] - e["value"]) if e["hi"] == e["hi"] else 0.0
+           for _n, e in items]
+
+    fig, ax = plt.subplots(figsize=(7.6, max(3.5, 0.32 * len(names) + 1.6)))
+    colors = [COLOR_MUTED if n == "random" else COLOR_CRAF for n in names]
+    ax.barh(range(len(names)), values, xerr=[los, his], color=colors,
+            error_kw={"ecolor": "black", "elinewidth": 0.8, "capsize": 2})
+    baseline = recall.get("random", {}).get(str(k))
+    if baseline is not None:
+        ax.axvline(baseline["value"], color=COLOR_VEGFR2, ls="--", lw=1.2)
+        ax.text(baseline["value"], -0.8, " random baseline",
+                fontsize=8, color=COLOR_VEGFR2)
+    ax.set_yticks(range(len(names)))
+    ax.set_yticklabels(names, fontsize=8)
+    ax.invert_yaxis()
+    ax.set_xlabel("recall@{} against measured IC50 (95% CI)".format(k))
+    ax.set_title("Evaluated against an external criterion (n={})".format(
+        data.get("n_strict", data.get("n_validation", "?"))))
+    return fig
+
+
+# ===========================================================================
+# รูปที่ 8 — MMP
+# ===========================================================================
+
+def fig_mmp(ctx: Mapping[str, Path]):
+    """ผลของการแทนที่หมู่ เทียบกับนัยสำคัญหลังแก้การทดสอบหลายครั้ง"""
+    import math
+
+    import matplotlib.pyplot as plt
+
+    rows = read_csv_rows(ctx["processed"] / "mmp_transformations.csv")
+    xs, ys, sizes, n_sig = [], [], [], 0
+    for r in rows:
+        q = r.get("q_value", "")
+        if q in ("", None):
+            continue
+        q = as_float(q, 1.0)
+        xs.append(as_float(r["median_delta_rspi"], 0.0))
+        ys.append(-math.log10(max(q, 1e-12)))
+        sizes.append(as_float(r["n_pairs"], 1.0))
+        if q < 0.05:
+            n_sig += 1
+    if not xs:
+        raise MissingData("mmp_transformations.csv ไม่มีค่า q")
+
+    fig, ax = plt.subplots(figsize=(7.0, 5.0))
+    scale = [8 + 28 * (s / max(sizes)) for s in sizes]
+    ax.scatter(xs, ys, s=scale, alpha=0.55, color=COLOR_CRAF, linewidths=0)
+    ax.axhline(-math.log10(0.05), color=COLOR_VEGFR2, ls="--", lw=1.2)
+    ax.text(min(xs), -math.log10(0.05), " q = 0.05",
+            fontsize=8, color=COLOR_VEGFR2, va="bottom")
+    ax.axvline(0.0, color=COLOR_MUTED, lw=1)
+    ax.set_xlabel("median ΔRSPI of the substitution")
+    ax.set_ylabel("-log10(q)   (higher = less likely by chance)")
+    ax.set_title(
+        "Matched molecular pairs: {:,} substitutions, {:,} above q=0.05".format(
+            len(xs), n_sig))
+    ax.text(0.99, 0.02,
+            "point size = number of supporting pairs",
+            transform=ax.transAxes, ha="right", fontsize=8, color=COLOR_MUTED)
+    return fig
+
+
+# ===========================================================================
+# รูปที่ 9 — ต้นทุนการคำนวณ
+# ===========================================================================
+
+def fig_benchmark(ctx: Mapping[str, Path]):
+    """ปริมาณงานต่อชั่วโมงของแต่ละการตั้งค่า process x thread"""
+    import matplotlib.pyplot as plt
+
+    data = read_json(ctx["processed"] / "benchmark.json")
+    rows = data.get("rows") or []
+    if not rows:
+        raise MissingData("benchmark.json ไม่มีผลการวัด")
+
+    usable = [r for r in rows if int(r.get("n_threads_per_job", 0)) == 1]
+    other = [r for r in rows if int(r.get("n_threads_per_job", 0)) != 1]
+
+    fig, ax = plt.subplots(figsize=(7.0, 4.4))
+    for group, color, label in (
+        (usable, COLOR_CRAF, "reproducible (--cpu 1)"),
+        (other, COLOR_MUTED, "not reproducible (--cpu > 1)"),
+    ):
+        if not group:
+            continue
+        xs = [int(r["n_processes"]) for r in group]
+        ys = [as_float(r["jobs_per_hour"], 0.0) for r in group]
+        ax.plot(xs, ys, marker="o", ms=5, lw=1.5, color=color, label=label)
+
+    topo = data.get("topology") or {}
+    if topo:
+        ax.set_title("Docking throughput ({} cores / {} threads)".format(
+            topo.get("physical_cores", "?"), topo.get("logical_threads", "?")))
+    else:
+        ax.set_title("Docking throughput")
+    ax.set_xlabel("parallel processes")
+    ax.set_ylabel("jobs per hour")
+    ax.legend(fontsize=8)
+    return fig
+
+
+# ===========================================================================
+# ทะเบียนรูปทั้งหมด
+# ===========================================================================
+
+# ชื่อ -> (ฟังก์ชัน, คำอธิบายสั้นสำหรับ caption)
+FIGURES: dict[str, tuple[Callable[..., Any], str]] = {
+    "funnel": (fig_funnel, "ลำดับการคัดกรองไลบรารี"),
+    "properties": (fig_properties, "พื้นที่ทางเคมีของไลบรารี"),
+    "scores": (fig_scores, "การกระจายคะแนน docking ของสองเป้าหมาย"),
+    "pareto": (fig_pareto, "ภูมิทัศน์ความเลือกจำเพาะและ Pareto front"),
+    "active_learning": (fig_active_learning, "เทียบกลยุทธ์ active learning"),
+    "baselines": (fig_baselines, "เทียบวิธีเลือกสารบนกลุ่มเดียวกัน"),
+    "evaluation": (fig_evaluation, "ตัดสินด้วยฤทธิ์ที่วัดจริง"),
+    "mmp": (fig_mmp, "ผลของการแทนที่หมู่"),
+    "benchmark": (fig_benchmark, "ต้นทุนการคำนวณและการขนาน"),
+}
+
+
+def render(
+    name: str, ctx: Mapping[str, Any], out_dir: Path, formats: Sequence[str]
+) -> FigureResult:
+    """
+    วาดรูปหนึ่งรูป คืนผลว่าสำเร็จหรือข้ามเพราะอะไร
+
+    🔴 ข้อมูลไม่ครบ = ข้าม ไม่ใช่วาดรูปเปล่า
+    รูปเปล่าที่ดูเหมือนมีข้อมูลอันตรายกว่าไม่มีรูป เพราะอาจหลุดขึ้นโปสเตอร์
+    """
+    import matplotlib.pyplot as plt
+
+    func, _caption = FIGURES[name]
+    result = FigureResult(name=name)
+    try:
+        fig = func(ctx)
+    except MissingData as exc:
+        result.skipped_reason = str(exc)
+        return result
+
+    try:
+        assert_renderable(fig)
+    except MissingData as exc:
+        plt.close(fig)
+        result.skipped_reason = str(exc)
+        return result
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for ext in formats:
+        path = out_dir / "fig_{}.{}".format(name, ext)
+        fig.savefig(path, format=ext, bbox_inches="tight")
+        result.written.append(str(path))
+    plt.close(fig)
+    return result
+
+
+def write_caption_file(
+    results: Sequence[FigureResult], path: Path
+) -> Path:
+    """
+    เขียนคำอธิบายใต้รูปเป็นภาษาไทย คู่กับชื่อไฟล์
+
+    ป้ายในรูปเป็นภาษาอังกฤษ แต่โปสเตอร์เป็นภาษาไทย ไฟล์นี้จึงเป็นสะพาน
+    ให้คัดลอกไปวางใต้รูปได้เลย ไม่ต้องมานั่งนึกใหม่ตอนทำโปสเตอร์
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["# คำอธิบายรูปสำหรับโปสเตอร์", ""]
+    for r in results:
+        _func, caption = FIGURES[r.name]
+        lines.append("## fig_{}".format(r.name))
+        lines.append("")
+        if r.ok:
+            lines.append(caption)
+            lines.append("")
+            for w in r.written:
+                lines.append("- `{}`".format(w))
+        else:
+            lines.append("⬜ ยังไม่ได้สร้าง — {}".format(r.skipped_reason))
+        lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
+# ===========================================================================
+# CLI
+# ===========================================================================
+
+def main(argv: Sequence[str] | None = None) -> int:
+    from .db import load_config
+
+    ap = argparse.ArgumentParser(
+        prog="python -m src.cli figures",
+        description="ตอนที่ 12 — สร้างรูปสำหรับโปสเตอร์จากไฟล์ผลลัพธ์จริง",
+        epilog="รูปที่มี: " + ", ".join(sorted(FIGURES)))
+    ap.add_argument("--config", default="config/config.yaml")
+    ap.add_argument("--processed", default="data/processed")
+    ap.add_argument("--out-dir", default="figures")
+    ap.add_argument("--all", action="store_true", help="สร้างทุกรูป")
+    ap.add_argument("--only", nargs="+", metavar="NAME",
+                    help="สร้างเฉพาะรูปที่ระบุ")
+    ap.add_argument("--formats", nargs="+", default=["png", "svg"])
+    args = ap.parse_args(list(argv) if argv is not None else None)
+
+    if not args.all and not args.only:
+        ap.error("ระบุ --all หรือ --only <ชื่อรูป>")
+
+    names = sorted(FIGURES) if args.all else list(args.only)
+    unknown = [n for n in names if n not in FIGURES]
+    if unknown:
+        print("ไม่รู้จักรูป: {}\nรูปที่มี: {}".format(
+            ", ".join(unknown), ", ".join(sorted(FIGURES))), file=sys.stderr)
+        return 2
+
+    setup_style()
+    ctx = {
+        "config": load_config(args.config),
+        "processed": Path(args.processed),
+    }
+    out_dir = Path(args.out_dir)
+
+    print("=" * 70)
+    print("ตอนที่ 12 — สร้างรูปสำหรับโปสเตอร์")
+    print("=" * 70)
+    print()
+
+    results = [render(n, ctx, out_dir, args.formats) for n in names]
+    made = [r for r in results if r.ok]
+    skipped = [r for r in results if not r.ok]
+
+    for r in results:
+        if r.ok:
+            print("  ✅ {:<18}{}".format(
+                r.name, "  ".join(Path(w).name for w in r.written)))
+        else:
+            print("  ⬜ {:<18}{}".format(r.name, r.skipped_reason))
+
+    caption = write_caption_file(results, out_dir / "คำอธิบายรูป.md")
+    print()
+    print("  สร้างได้ {} รูป · ข้าม {} รูป".format(len(made), len(skipped)))
+    print("  คำอธิบายสำหรับโปสเตอร์: {}".format(caption))
+    if skipped:
+        print()
+        print("  รูปที่ข้ามไปเพราะยังไม่มีข้อมูล ไม่ใช่ความผิดพลาด")
+        print("  รันขั้นตอนที่สร้างข้อมูลนั้นก่อน แล้วสั่ง figures ใหม่")
+    print("=" * 70)
+    return 0
+
+
+if __name__ == "__main__":                                 # pragma: no cover
+    sys.exit(main())

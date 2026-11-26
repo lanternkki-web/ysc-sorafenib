@@ -54,6 +54,13 @@ STEPS: list[tuple[str, str, str]] = [
     ("add-parent", "src.add_parent", "เติมซอราเฟนิบเข้าไลบรารี เพื่อใช้เป็นจุดอ้างอิงของเกณฑ์"),
     ("rank",       "src.rank_results", "ตอนที่ 8 — จัดอันดับอนุพันธ์จากคะแนน docking จริง"),
     ("complexity", "src.rank",      "ตอนที่ 8 — วัดเวลา Pareto front สองเวอร์ชัน"),
+    ("validation-set", "src.validation_set",
+     "เตรียมชุดตรวจสมมติฐานจากสารที่มี IC50 วัดจริงทั้งสองเป้าหมาย"),
+    ("baselines",  "src.baselines", "ตอนที่ 9 — เลือกสารด้วยวิธีเปรียบเทียบ 5 วิธี บนกลุ่มเดียวกัน"),
+    ("evaluate",   "src.evaluate",  "ตอนที่ 10 — ตัดสินด้วยเกณฑ์จากข้างนอก (ฤทธิ์จริง + CRR)"),
+    ("mmp",        "src.mmp",       "ตอนที่ 11 — การแทนที่หมู่ไหนทำให้เลือกจำเพาะดีขึ้น"),
+    ("figures",    "src.figures",   "ตอนที่ 12 — สร้างรูปสำหรับโปสเตอร์จากไฟล์ผลลัพธ์จริง"),
+    ("dashboard",  "src.dashboard", "ตอนที่ 13 — หน้าเว็บสำรวจผล เปิดได้โดยไม่ต้องต่อเน็ต"),
     ("doctor",     "src.cli",       "ตรวจสภาพแวดล้อมของเครื่องนี้ (รันก่อนเริ่มงานบนเครื่องใหม่)"),
 ]
 
@@ -76,6 +83,8 @@ REQUIRED_PACKAGES = [
     ("scipy", None),
     ("pandas", None),
     ("scikit-learn", None),
+    ("matplotlib", None),
+    ("plotly", None),
     ("psutil", None),
     ("pyyaml", None),
     ("pytest", None),
@@ -287,6 +296,30 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
 
     if command == "surrogate":
         from .surrogate import main as m
+        return m(list(rest))
+
+    if command == "validation-set":
+        from .validation_set import main as m
+        return m(list(rest))
+
+    if command == "dashboard":
+        from .dashboard import main as m
+        return m(list(rest))
+
+    if command == "figures":
+        from .figures import main as m
+        return m(list(rest))
+
+    if command == "mmp":
+        from .mmp import main as m
+        return m(list(rest))
+
+    if command == "evaluate":
+        from .evaluate import main as m
+        return m(list(rest))
+
+    if command == "baselines":
+        from .baselines import main as m
         return m(list(rest))
 
     if command == "cascade":

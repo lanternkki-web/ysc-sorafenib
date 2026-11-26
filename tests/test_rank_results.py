@@ -255,3 +255,167 @@ def test_molecules_missing_one_target_are_excluded_and_counted(tmp_path, base_co
 def test_cli_knows_rank_step():
     from src.cli import STEPS
     assert "rank" in {name for name, _module, _desc in STEPS}
+
+
+# ===========================================================================
+# 🔴 ข้อความผิดพลาดต้องบอกคำสั่งที่แก้ได้ และต้องแยกสาเหตุให้ถูก
+#
+# เหตุที่เกิดจริง 25 พ.ย. 2026: ผู้ใช้รัน baselines แล้วเจอ
+# "หาซอราเฟนิบในผู้สมัครไม่เจอ ... ตรวจว่าซอราเฟนิบอยู่ในไลบรารีหรือไม่"
+# ซึ่งบอกว่าผิดอะไร แต่ไม่บอกว่าต้องทำอะไร ทั้งที่โครงงานมีคำสั่ง add-parent
+# ที่มีไว้แก้เรื่องนี้โดยเฉพาะ
+#
+# และสองสาเหตุนี้ต้องแยกกันให้ออก:
+#   ยังไม่ได้เติมเข้าไลบรารี  -> ต้องรัน add-parent
+#   เติมแล้วแต่ยังไม่ได้ dock -> รัน add-parent ซ้ำไม่ช่วยอะไร ต้องรัน dock
+# ถ้าบอกผิด ผู้ใช้จะรัน add-parent วนไปโดยไม่มีอะไรเปลี่ยน
+# ===========================================================================
+
+def test_error_names_the_commands_that_fix_it(tmp_path, base_config):
+    """ข้อความต้องมีคำสั่งที่พิมพ์ตามได้เลย ไม่ใช่แค่บอกว่าผิดอะไร"""
+    db, cfg = _setup_db(
+        tmp_path, base_config,
+        craf_scores={CANDIDATES[0]: -11.0},
+        vegfr2_scores={CANDIDATES[0]: -6.0})
+    try:
+        with pytest.raises(SetupError) as exc:
+            build_ranking(db, cfg)
+    finally:
+        db.close()
+    msg = str(exc.value)
+    assert "add-parent" in msg
+    assert "dock" in msg
+
+
+def test_error_says_not_in_library_when_molecule_is_absent(tmp_path, base_config):
+    db, cfg = _setup_db(
+        tmp_path, base_config,
+        craf_scores={CANDIDATES[0]: -11.0},
+        vegfr2_scores={CANDIDATES[0]: -6.0})
+    try:
+        with pytest.raises(SetupError) as exc:
+            build_ranking(db, cfg)
+    finally:
+        db.close()
+    assert "ยังไม่มีซอราเฟนิบอยู่ในไลบรารีเลย" in str(exc.value)
+
+
+def test_error_says_not_docked_when_molecule_exists_without_scores(
+        tmp_path, base_config):
+    """
+    🔴 เติมแล้วแต่ยังไม่ได้ dock ต้องไม่บอกว่า "ยังไม่มีในไลบรารี"
+
+    เพราะ load_affinities คืนเฉพาะโมเลกุลที่มีคะแนนแล้ว ถ้าตรวจจากตัวนั้น
+    โมเลกุลที่เพิ่งเติมจะดูเหมือนไม่มีอยู่ แล้วผู้ใช้จะรัน add-parent ซ้ำ
+    ไปเรื่อย ๆ โดยไม่มีอะไรเปลี่ยน
+    """
+    db, cfg = _setup_db(
+        tmp_path, base_config,
+        craf_scores={CANDIDATES[0]: -11.0},
+        vegfr2_scores={CANDIDATES[0]: -6.0})
+    try:
+        from src.standardize import standardize_smiles
+        std = standardize_smiles(
+            cfg["chemistry"]["reference_ligand"]["smiles"], cfg)
+        db.add_molecule(smiles=std.smiles, inchikey=std.inchikey,
+                        source="parent")
+
+        with pytest.raises(SetupError) as exc:
+            build_ranking(db, cfg)
+    finally:
+        db.close()
+    msg = str(exc.value)
+    assert "มีซอราเฟนิบในฐานข้อมูลแล้ว" in msg
+    assert "ยังไม่มีคะแนน docking" in msg
+
+
+# ===========================================================================
+# 🔴 สารชุดตรวจสมมติฐานต้องไม่ปนเข้าผลการจัดอันดับ
+#
+# สารกลุ่ม source='validation' คือยาที่มีอยู่แล้วและมีฤทธิ์วัดจริง
+# ใช้เป็นเกณฑ์กลางในตอนที่ 10 เท่านั้น
+#
+# ถ้าหลุดเข้าไปเป็น "ผู้สมัคร" ตารางอันดับจะกลายเป็นว่าเรา "ค้นพบ"
+# ยาที่คนอื่นค้นพบไปแล้ว ซึ่งไม่ใช่ผลงานของโครงงานนี้ และถ้ามันติด
+# อันดับต้น ๆ (ซึ่งมีโอกาสสูง เพราะเป็นยาที่ถูกปรับให้ดีมาแล้ว)
+# ตัวเลขทั้งตารางจะเข้าใจผิดได้ทันที
+# ===========================================================================
+
+def test_validation_compounds_are_not_ranked_as_candidates(
+        tmp_path, base_config):
+    """🔴 สาร validation ต้องไม่โผล่ในตารางอันดับ"""
+    db, cfg = _setup_db(
+        tmp_path, base_config,
+        craf_scores={CANDIDATES[0]: -11.0, SORAFENIB: -10.0},
+        vegfr2_scores={CANDIDATES[0]: -6.0, SORAFENIB: -9.0})
+    try:
+        from src.standardize import standardize_smiles
+        std = standardize_smiles(CANDIDATES[1], cfg)
+        mol_id = db.add_molecule(smiles=std.smiles, inchikey=std.inchikey,
+                                 source="validation")
+        st_id = db.add_structure(molecule_id=mol_id, protonation_state="pH7.4_s0",
+                                 smiles=std.smiles, inchikey=std.inchikey)
+        run_id = db.start_run(command="test")
+        for receptor, affinity in (("craf_model", -13.0),
+                                   ("vegfr2_4asd", -4.0)):
+            rec_id = db.conn.execute(
+                "SELECT id FROM receptors WHERE name = ?", (receptor,)
+            ).fetchone()["id"]
+            job_id, _ = db.enqueue_job(
+                structure_id=st_id, receptor_id=rec_id,
+                exhaustiveness=8, seed=42, vina_version="1.2.7")
+            db.complete_job(job_id=job_id, run_id=run_id, affinity=affinity,
+                            wall_seconds=1.0, cpu_seconds=1.0,
+                            vina_version="1.2.7")
+
+        rows, _report = build_ranking(db, cfg)
+    finally:
+        db.close()
+
+    assert std.inchikey not in {r["inchikey"] for r in rows}, (
+        "สาร validation หลุดเข้าตารางอันดับ — จะกลายเป็นว่าเราค้นพบยาที่มีอยู่แล้ว")
+
+
+def test_validation_compounds_do_not_change_the_percentile_scale(
+        tmp_path, base_config):
+    """
+    🔴 สเกลเปอร์เซ็นไทล์ต้องมาจากสารอ้างอิงเท่านั้น
+
+    ถ้าสาร validation ถูกนับเข้าสเกลด้วย เราจะสร้างสเกลจากสารชุดเดียวกับ
+    ที่จะใช้ทดสอบ แล้วผลการตรวจสอบในตอนที่ 10 จะดูดีเกินจริง
+    """
+    from src.standardize import standardize_smiles
+
+    def percentile_of_sorafenib(with_validation):
+        db, cfg = _setup_db(
+            tmp_path / ("b" if with_validation else "a"), base_config,
+            craf_scores={CANDIDATES[0]: -11.0, SORAFENIB: -10.0},
+            vegfr2_scores={CANDIDATES[0]: -6.0, SORAFENIB: -9.0})
+        try:
+            if with_validation:
+                std = standardize_smiles(CANDIDATES[1], cfg)
+                mol_id = db.add_molecule(smiles=std.smiles,
+                                         inchikey=std.inchikey,
+                                         source="validation")
+                st_id = db.add_structure(
+                    molecule_id=mol_id, protonation_state="pH7.4_s0",
+                    smiles=std.smiles, inchikey=std.inchikey)
+                run_id = db.start_run(command="test")
+                for receptor, affinity in (("craf_model", -14.0),
+                                           ("vegfr2_4asd", -14.0)):
+                    rec_id = db.conn.execute(
+                        "SELECT id FROM receptors WHERE name = ?", (receptor,)
+                    ).fetchone()["id"]
+                    job_id, _ = db.enqueue_job(
+                        structure_id=st_id, receptor_id=rec_id,
+                        exhaustiveness=8, seed=42, vina_version="1.2.7")
+                    db.complete_job(job_id=job_id, run_id=run_id,
+                                    affinity=affinity, wall_seconds=1.0,
+                                    cpu_seconds=1.0, vina_version="1.2.7")
+            _rows, report = build_ranking(db, cfg)
+            return (report.sorafenib_percentile_craf,
+                    report.sorafenib_percentile_vegfr2)
+        finally:
+            db.close()
+
+    assert percentile_of_sorafenib(False) == percentile_of_sorafenib(True)

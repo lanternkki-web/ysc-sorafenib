@@ -1,0 +1,5 @@
+﻿order,stage,description,n_in,n_out,n_removed,pct_kept,reason
+1,read_chembl,อ่านจาก KDR_reference_set.csv,650,650,0,100.0,
+2,standardize,"ชุดเดียวกับไลบรารี (pH 7.4, uncharge, canonical tautomer)",650,650,0,100.0,ปรับมาตรฐานไม่ผ่าน
+3,dedupe_inchikey,รวมเกลือ/รูปประจุต่างกันของสารเดียวกัน,650,650,0,100.0,โมเลกุลซ้ำหลังปรับมาตรฐาน
+4,stratified_sample,แบ่ง 5 ชั้นตามช่วง pAct (seed=42),650,650,0,100.0,ไม่ถูกเลือกในโควตา
