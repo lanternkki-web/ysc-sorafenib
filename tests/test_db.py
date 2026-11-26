@@ -741,3 +741,24 @@ def test_activity_measures_real_throughput(make_db):
     act = db.recent_activity(window_minutes=10)
     assert act["n_recent"] == 5
     assert act["jobs_per_hour"] == pytest.approx(30.0)   # 5 งาน / 10 นาที
+
+
+def test_failure_summary_uses_only_the_first_line(make_db):
+    """
+    🔴 ข้อความผิดพลาดหลายอันมีคำอธิบายเพิ่มในบรรทัดถัดไป
+    ถ้าตัดด้วยจำนวนตัวอักษรเฉย ๆ จะได้เศษของบรรทัดที่สองห้อยท้าย
+    ในตารางสรุป ซึ่งอ่านแล้วงง (เจอจริงในผลลัพธ์ของผู้ใช้)
+    """
+    db = make_db()
+    seed_jobs(db, 5)
+    _fail_jobs(db, [
+        "vina ใช้เวลาเกินกำหนด (900 วินาที) — ถูกหยุดการทำงาน\n"
+        "อาจเกิดจาก box ใหญ่เกินไปหรือโมเลกุลมีพันธะหมุนได้มากผิดปกติ",
+        "vina ใช้เวลาเกินกำหนด (900 วินาที) — ถูกหยุดการทำงาน\n"
+        "อาจเกิดจาก box ใหญ่เกินไป",
+    ])
+    reasons = db.failure_reasons()
+    assert len(reasons) == 1
+    key = reasons[0][0]
+    assert "\n" not in key
+    assert "อาจเกิด" not in key, "เศษบรรทัดที่สองไม่ควรติดมา"

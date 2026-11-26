@@ -854,8 +854,13 @@ class Database:
         counter: dict[str, int] = {}
         for r in rows:
             msg = (r["last_error"] or "(ไม่ได้บันทึกเหตุผล)").strip()
-            key = msg.split(":")[0][:60] if ":" in msg else msg[:60]
-            counter[key] = counter.get(key, 0) + 1
+            # 🔴 เอาเฉพาะบรรทัดแรก ก่อนตัดความยาว
+            # ข้อความผิดพลาดหลายอันมีคำอธิบายเพิ่มในบรรทัดถัดไป
+            # ถ้าตัดด้วยจำนวนตัวอักษรเฉย ๆ จะได้เศษของบรรทัดที่สอง
+            # มาห้อยท้ายในตารางสรุป ซึ่งอ่านแล้วงง
+            first = msg.splitlines()[0].strip()
+            key = first.split(":")[0] if ":" in first else first
+            counter[key.strip()[:60]] = counter.get(key.strip()[:60], 0) + 1
         return sorted(counter.items(), key=lambda kv: -kv[1])
 
     def compute_cost_summary(self, run_id: int | None = None) -> dict[str, float]:
