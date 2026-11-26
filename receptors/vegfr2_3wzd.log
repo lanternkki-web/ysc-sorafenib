@@ -1,0 +1,60 @@
+2026-11-09 20:42:01,651 INFO:main.py:265:print_splash_screen:PDB2PQR v3.8.0: biomolecular structure conversion software.
+2026-11-09 20:42:01,651 INFO:main.py:267:print_splash_screen:Please cite:  Jurrus E, et al.  Improvements to the APBS biomolecular solvation software suite.  Protein Sci 27 112-128 (2018).
+2026-11-09 20:42:01,664 INFO:main.py:267:print_splash_screen:Please cite:  Dolinsky TJ, et al.  PDB2PQR: expanding and upgrading automated preparation of biomolecular structures for molecular simulations. Nucleic Acids Res 35 W522-W525 (2007).
+2026-11-09 20:42:01,664 INFO:main.py:808:main_driver:Checking and transforming input arguments.
+2026-11-09 20:42:01,664 INFO:main.py:812:main_driver:Loading topology files.
+2026-11-09 20:42:01,699 INFO:main.py:814:main_driver:Loading molecule: receptors\vegfr2_3wzd_clean.pdb
+2026-11-09 20:42:01,727 INFO:main.py:819:main_driver:Setting up molecule.
+2026-11-09 20:42:01,727 INFO:main.py:451:setup_molecule:Created biomolecule object with 278 residues and 2224 atoms.
+2026-11-09 20:42:01,727 WARNING:main.py:461:setup_molecule:Multiple occupancies found: N in SER A 877.
+2026-11-09 20:42:01,727 WARNING:main.py:461:setup_molecule:Multiple occupancies found: CA in SER A 877.
+2026-11-09 20:42:01,727 WARNING:main.py:461:setup_molecule:Multiple occupancies found: C in SER A 877.
+2026-11-09 20:42:01,727 WARNING:main.py:461:setup_molecule:Multiple occupancies found: O in SER A 877.
+2026-11-09 20:42:01,727 WARNING:main.py:461:setup_molecule:Multiple occupancies found: CB in SER A 877.
+2026-11-09 20:42:01,727 WARNING:main.py:461:setup_molecule:Multiple occupancies found: OG in SER A 877.
+2026-11-09 20:42:01,727 WARNING:main.py:467:setup_molecule:Multiple occupancies found in SER A 877. At least one of the instances is being ignored.
+2026-11-09 20:42:01,727 WARNING:main.py:461:setup_molecule:Multiple occupancies found: N in SER A 884.
+2026-11-09 20:42:01,727 WARNING:main.py:461:setup_molecule:Multiple occupancies found: CA in SER A 884.
+2026-11-09 20:42:01,727 WARNING:main.py:461:setup_molecule:Multiple occupancies found: C in SER A 884.
+2026-11-09 20:42:01,727 WARNING:main.py:461:setup_molecule:Multiple occupancies found: O in SER A 884.
+2026-11-09 20:42:01,727 WARNING:main.py:461:setup_molecule:Multiple occupancies found: CB in SER A 884.
+2026-11-09 20:42:01,743 WARNING:main.py:461:setup_molecule:Multiple occupancies found: OG in SER A 884.
+2026-11-09 20:42:01,743 WARNING:main.py:467:setup_molecule:Multiple occupancies found in SER A 884. At least one of the instances is being ignored.
+2026-11-09 20:42:01,743 WARNING:main.py:461:setup_molecule:Multiple occupancies found: N in VAL A 899.
+2026-11-09 20:42:01,743 WARNING:main.py:461:setup_molecule:Multiple occupancies found: CA in VAL A 899.
+2026-11-09 20:42:01,743 WARNING:main.py:461:setup_molecule:Multiple occupancies found: C in VAL A 899.
+2026-11-09 20:42:01,743 WARNING:main.py:461:setup_molecule:Multiple occupancies found: O in VAL A 899.
+2026-11-09 20:42:01,743 WARNING:main.py:461:setup_molecule:Multiple occupancies found: CB in VAL A 899.
+2026-11-09 20:42:01,743 WARNING:main.py:461:setup_molecule:Multiple occupancies found: CG1 in VAL A 899.
+2026-11-09 20:42:01,743 WARNING:main.py:461:setup_molecule:Multiple occupancies found: CG2 in VAL A 899.
+2026-11-09 20:42:01,743 WARNING:main.py:467:setup_molecule:Multiple occupancies found in VAL A 899. At least one of the instances is being ignored.
+2026-11-09 20:42:01,743 WARNING:main.py:461:setup_molecule:Multiple occupancies found: N in LYS A 1070.
+2026-11-09 20:42:01,744 WARNING:main.py:461:setup_molecule:Multiple occupancies found: CA in LYS A 1070.
+2026-11-09 20:42:01,744 WARNING:main.py:461:setup_molecule:Multiple occupancies found: C in LYS A 1070.
+2026-11-09 20:42:01,744 WARNING:main.py:461:setup_molecule:Multiple occupancies found: O in LYS A 1070.
+2026-11-09 20:42:01,744 WARNING:main.py:461:setup_molecule:Multiple occupancies found: CB in LYS A 1070.
+2026-11-09 20:42:01,744 WARNING:main.py:461:setup_molecule:Multiple occupancies found: CG in LYS A 1070.
+2026-11-09 20:42:01,744 WARNING:main.py:461:setup_molecule:Multiple occupancies found: CD in LYS A 1070.
+2026-11-09 20:42:01,744 WARNING:main.py:461:setup_molecule:Multiple occupancies found: CE in LYS A 1070.
+2026-11-09 20:42:01,744 WARNING:main.py:461:setup_molecule:Multiple occupancies found: NZ in LYS A 1070.
+2026-11-09 20:42:01,744 WARNING:main.py:467:setup_molecule:Multiple occupancies found in LYS A 1070. At least one of the instances is being ignored.
+2026-11-09 20:42:01,744 INFO:main.py:823:main_driver:Setting termini states for biomolecule chains.
+2026-11-09 20:42:01,747 WARNING:biomolecule.py:624:update_bonds:Gap in backbone detected between GLY A 841 and GLY A 846!
+2026-11-09 20:42:01,747 WARNING:biomolecule.py:624:update_bonds:Gap in backbone detected between ALA A 1050 and LEU A 1067!
+2026-11-09 20:42:01,747 INFO:main.py:652:non_trivial:Loading forcefield.
+2026-11-09 20:42:01,749 INFO:main.py:656:non_trivial:Loading hydrogen topology definitions.
+2026-11-09 20:42:01,749 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom OXT in residue ASN A 1167
+2026-11-09 20:42:01,749 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom OXT in residue ASN A 1167
+2026-11-09 20:42:01,749 INFO:main.py:666:non_trivial:Attempting to repair 1 missing atoms in biomolecule.
+2026-11-09 20:42:01,758 WARNING:biomolecule.py:163:num_missing_heavy:Missing atom OXT in residue ASN A 1167
+2026-11-09 20:42:01,758 INFO:biomolecule.py:1088:repair_heavy:Added atom OXT to residue ASN A 1167 at coordinates 28.379, -3.714, 29.403
+2026-11-09 20:42:01,758 INFO:main.py:671:non_trivial:Updating disulfide bridges.
+2026-11-09 20:42:01,758 INFO:main.py:674:non_trivial:Debumping biomolecule.
+2026-11-09 20:42:01,808 INFO:main.py:699:non_trivial:Adding hydrogens to biomolecule.
+2026-11-09 20:42:01,981 INFO:main.py:702:non_trivial:Debumping biomolecule (again).
+2026-11-09 20:42:02,174 INFO:main.py:704:non_trivial:Optimizing hydrogen bonds
+2026-11-09 20:42:02,472 INFO:main.py:716:non_trivial:Applying force field to biomolecule states.
+2026-11-09 20:42:02,472 INFO:main.py:763:non_trivial:Regenerating headers.
+2026-11-09 20:42:02,472 INFO:main.py:788:non_trivial:Regenerating PDB lines.
+2026-11-09 20:42:02,488 WARNING:main.py:345:print_pqr:Ignoring 390 header lines in output.
+2026-11-09 20:42:02,526 WARNING:main.py:397:print_pdb:Ignoring 390 header lines in output.
