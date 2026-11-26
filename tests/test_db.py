@@ -668,3 +668,76 @@ def test_failure_reasons_handles_missing_message(make_db):
         "UPDATE jobs SET status='failed', last_error=NULL WHERE id=?", (job_id,))
     db.conn.commit()
     assert db.failure_reasons() == [("(ไม่ได้บันทึกเหตุผล)", 1)]
+
+
+# ===========================================================================
+# 🔴 "ยังทำงานอยู่ไหม" — คำถามที่จำนวนงานค้างตอบไม่ได้
+#
+# ถ้าโปรแกรม docking ตายกลางคัน ตัวเลข pending จะค้างอยู่เท่าเดิมตลอดไป
+# โดยไม่มีอะไรบอก ผู้ใช้จะนั่งรอข้ามคืนโดยไม่รู้ว่าไม่มีอะไรเกิดขึ้นแล้ว
+# เวลาของคะแนนล่าสุดคือสัญญาณที่ตรงที่สุด
+# ===========================================================================
+
+def _score_some(db, n, at):
+    """บันทึกคะแนน n งาน โดยกำหนดเวลาที่บันทึกเอง"""
+    run_id = db.start_run(command="test")
+    ids = [r["id"] for r in db.conn.execute(
+        "SELECT id FROM jobs WHERE status='pending' ORDER BY id LIMIT ?", (n,))]
+    for job_id in ids:
+        db.complete_job(job_id=job_id, run_id=run_id, affinity=-9.0,
+                        wall_seconds=1.0, cpu_seconds=1.0, vina_version="1.2.7")
+    db.conn.execute("UPDATE scores SET created_at = ? WHERE job_id IN ({})"
+                    .format(",".join("?" * len(ids))), [at, *ids])
+    db.conn.commit()
+    return ids
+
+
+def test_activity_reports_no_scores_yet(make_db):
+    db = make_db()
+    seed_jobs(db, 5)
+    act = db.recent_activity()
+    assert act["seconds_since"] is None
+    assert act["n_total"] == 0
+
+
+def test_activity_detects_a_running_worker(make_db):
+    """คะแนนเพิ่งถูกบันทึก = ยังทำงานอยู่"""
+    clock = [1_000_000.0]
+    db = make_db(clock=lambda: clock[0])
+    seed_jobs(db, 10)
+    _score_some(db, 3, at=clock[0] - 30)        # 30 วินาทีที่แล้ว
+
+    act = db.recent_activity()
+    assert act["seconds_since"] == pytest.approx(30, abs=2)
+    assert act["n_recent"] == 3
+
+
+def test_activity_detects_a_dead_worker(make_db):
+    """
+    🔴 คะแนนล่าสุดนานมากแล้ว = โปรแกรมตายไปแล้ว
+    ถ้าดูแต่ pending จะแยกกรณีนี้จาก "กำลังทำงานช้า ๆ" ไม่ออกเลย
+    """
+    clock = [1_000_000.0]
+    db = make_db(clock=lambda: clock[0])
+    seed_jobs(db, 10)
+    _score_some(db, 3, at=clock[0] - 7200)      # 2 ชั่วโมงที่แล้ว
+
+    act = db.recent_activity(window_minutes=10)
+    assert act["seconds_since"] == pytest.approx(7200, abs=5)
+    assert act["n_recent"] == 0, "ในหน้าต่าง 10 นาทีต้องไม่มีงานเสร็จเลย"
+    assert act["jobs_per_hour"] == 0.0
+
+
+def test_activity_measures_real_throughput(make_db):
+    """
+    ความเร็วจริงจากงานที่เพิ่งเสร็จ ใช้ประมาณเวลาที่เหลือได้แม่นกว่า
+    ค่าเฉลี่ยตลอดทั้งการรัน ซึ่งรวมช่วงที่เครื่องหยุดไปด้วย
+    """
+    clock = [1_000_000.0]
+    db = make_db(clock=lambda: clock[0])
+    seed_jobs(db, 20)
+    _score_some(db, 5, at=clock[0] - 60)        # 5 งานในนาทีที่ผ่านมา
+
+    act = db.recent_activity(window_minutes=10)
+    assert act["n_recent"] == 5
+    assert act["jobs_per_hour"] == pytest.approx(30.0)   # 5 งาน / 10 นาที

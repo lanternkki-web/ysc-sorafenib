@@ -788,6 +788,35 @@ class Database:
             params += [int(of), int(shard)]
         return int(self.conn.execute(sql, params).fetchone()["n"])
 
+    def recent_activity(self, window_minutes: float = 10.0) -> dict:
+        """
+        ดูว่ามีการบันทึกคะแนนล่าสุดเมื่อไหร่ และช่วงที่ผ่านมาทำได้กี่งาน
+
+        ตอบคำถามที่ job_status_counts ตอบไม่ได้: **ตอนนี้ยังทำงานอยู่ไหม**
+
+        จำนวนงานที่ค้างบอกไม่ได้ว่าเครื่องกำลังเดินอยู่หรือหยุดไปแล้ว
+        ถ้าโปรแกรมตายกลางคัน ตัวเลขจะค้างอยู่เท่าเดิมตลอดไปโดยไม่มีอะไรบอก
+        ผู้ใช้จะนั่งรออยู่หลายชั่วโมงโดยไม่รู้ว่าไม่มีอะไรเกิดขึ้นแล้ว
+
+        เวลาล่าสุดของการบันทึกคะแนนคือสัญญาณที่ตรงที่สุด
+        """
+        row = self.conn.execute(
+            "SELECT MAX(created_at) AS t, COUNT(*) AS n FROM scores").fetchone()
+        last = row["t"]
+        now = self._now()
+        cutoff = now - window_minutes * 60.0
+        recent = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM scores WHERE created_at >= ?",
+            (cutoff,)).fetchone()["n"]
+        return {
+            "last_score_at": last,
+            "seconds_since": (now - last) if last else None,
+            "n_total": row["n"],
+            "n_recent": recent,
+            "window_minutes": window_minutes,
+            "jobs_per_hour": recent * 60.0 / window_minutes if recent else 0.0,
+        }
+
     def failed_jobs(self, limit: int = 10) -> list[dict]:
         """
         รายละเอียดงานที่ล้มเหลว พร้อมเหตุผลที่บันทึกไว้

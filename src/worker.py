@@ -484,6 +484,36 @@ def main(argv: Sequence[str] | None = None) -> int:
                 est = remaining * cost["mean_cpu_seconds"] / 3600
                 print("  เหลืออีกประมาณ          : {:.1f} CPU-hours".format(est))
 
+        # 🔴 "ยังทำงานอยู่ไหม" เป็นคำถามที่จำนวนงานค้างตอบไม่ได้
+        # ถ้าโปรแกรมตายกลางคัน ตัวเลขจะค้างเท่าเดิมตลอดไปโดยไม่มีอะไรบอก
+        act = db.recent_activity()
+        print()
+        if act["seconds_since"] is None:
+            print("  ยังไม่เคยมีคะแนนถูกบันทึกเลย")
+        else:
+            mins = act["seconds_since"] / 60.0
+            if mins < 2:
+                state = "🟢 กำลังทำงานอยู่"
+            elif mins < 20:
+                state = "🟡 เงียบไป {:.0f} นาที".format(mins)
+            else:
+                state = "🔴 หยุดไปแล้ว (เงียบ {:.1f} ชั่วโมง)".format(mins / 60)
+            print("  สถานะตอนนี้             : {}".format(state))
+            print("  คะแนนล่าสุดบันทึกเมื่อ   : {:.1f} นาทีที่แล้ว".format(mins))
+            if act["n_recent"]:
+                print("  {:.0f} นาทีที่ผ่านมาทำได้   : {:,} งาน "
+                      "({:,.0f} งาน/ชั่วโมง)".format(
+                          act["window_minutes"], act["n_recent"],
+                          act["jobs_per_hour"]))
+                remaining = counts.get("pending", 0)
+                if remaining and act["jobs_per_hour"] > 0:
+                    hours = remaining / act["jobs_per_hour"]
+                    print("  คาดว่าจะเสร็จในอีก       : {:.1f} ชั่วโมง "
+                          "(จากความเร็วจริงตอนนี้)".format(hours))
+            else:
+                print("  {:.0f} นาทีที่ผ่านมา        : ไม่มีงานเสร็จเลย".format(
+                    act["window_minutes"]))
+
         # 🔴 ถ้ามีงานล้มเหลว ต้องบอกด้วยว่าเพราะอะไร ไม่ใช่บอกแค่จำนวน
         #
         # เหตุผลเก็บอยู่ในคอลัมน์ jobs.last_error มาตลอด แต่ไม่มีคำสั่งไหน
