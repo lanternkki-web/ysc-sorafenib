@@ -580,7 +580,8 @@ class Database:
         row = self.conn.execute("SELECT id FROM jobs WHERE cache_key = ?", (key,)).fetchone()
         return int(row["id"]), created
 
-    def claim_job(self, shard: int | None = None, of: int | None = None) -> dict | None:
+    def claim_job(self, shard: int | None = None, of: int | None = None,
+                  source: str | None = None) -> dict | None:
         """
         จองงาน 1 ชิ้นแบบ atomic คืน None เมื่อไม่มีงานเหลือ
 
@@ -597,6 +598,15 @@ class Database:
 
         เงื่อนไข AND status='pending' ใน UPDATE เป็นการป้องกันอีกชั้น
         ถ้ามีใครชิงไปก่อนจริง ๆ rowcount จะเป็น 0 แล้วเราจะวนไปหางานใหม่
+
+        source — จองเฉพาะงานของโมเลกุลที่ติดป้าย source นั้น
+        ------------------------------------------------------------------
+        งานถูกหยิบตาม id จากน้อยไปมาก ซึ่งแปลว่า "งานที่สร้างทีหลังอยู่ท้ายคิว"
+        ถ้าคิวมีงานค้างเป็นพัน แล้วงานที่ขั้นตอนถัดไปต้องใช้เพิ่งถูกสร้าง
+        จะต้องรอทำงานเก่าทั้งหมดให้จบก่อน ทั้งที่ต้องการแค่ไม่กี่ชิ้น
+
+        ตัวกรองนี้ให้เลือกทำกลุ่มที่ต้องการก่อนได้ โดยไม่ต้องลบงานที่เหลือทิ้ง
+        ใช้ร่วมกับ shard ได้ตามปกติ (เงื่อนไขทั้งสองใช้พร้อมกัน)
         """
         if (shard is None) != (of is None):
             raise ValueError("ต้องระบุ shard และ of คู่กันเสมอ")
@@ -609,6 +619,12 @@ class Database:
             where += " AND (id % :of) = :shard"
             params["of"] = int(of)
             params["shard"] = int(shard)
+        if source is not None:
+            where += (" AND structure_id IN ("
+                      "SELECT st.id FROM structures st"
+                      " JOIN molecules m ON m.id = st.molecule_id"
+                      " WHERE m.source = :source)")
+            params["source"] = str(source)
 
         con = self.conn
         for attempt in range(self.claim_max_retries):
@@ -788,6 +804,35 @@ class Database:
             params += [int(of), int(shard)]
         return int(self.conn.execute(sql, params).fetchone()["n"])
 
+    def recent_activity(self, window_minutes: float = 10.0) -> dict:
+        """
+        ดูว่ามีการบันทึกคะแนนล่าสุดเมื่อไหร่ และช่วงที่ผ่านมาทำได้กี่งาน
+
+        ตอบคำถามที่ job_status_counts ตอบไม่ได้: **ตอนนี้ยังทำงานอยู่ไหม**
+
+        จำนวนงานที่ค้างบอกไม่ได้ว่าเครื่องกำลังเดินอยู่หรือหยุดไปแล้ว
+        ถ้าโปรแกรมตายกลางคัน ตัวเลขจะค้างอยู่เท่าเดิมตลอดไปโดยไม่มีอะไรบอก
+        ผู้ใช้จะนั่งรออยู่หลายชั่วโมงโดยไม่รู้ว่าไม่มีอะไรเกิดขึ้นแล้ว
+
+        เวลาล่าสุดของการบันทึกคะแนนคือสัญญาณที่ตรงที่สุด
+        """
+        row = self.conn.execute(
+            "SELECT MAX(created_at) AS t, COUNT(*) AS n FROM scores").fetchone()
+        last = row["t"]
+        now = self._now()
+        cutoff = now - window_minutes * 60.0
+        recent = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM scores WHERE created_at >= ?",
+            (cutoff,)).fetchone()["n"]
+        return {
+            "last_score_at": last,
+            "seconds_since": (now - last) if last else None,
+            "n_total": row["n"],
+            "n_recent": recent,
+            "window_minutes": window_minutes,
+            "jobs_per_hour": recent * 60.0 / window_minutes if recent else 0.0,
+        }
+
     def failed_jobs(self, limit: int = 10) -> list[dict]:
         """
         รายละเอียดงานที่ล้มเหลว พร้อมเหตุผลที่บันทึกไว้
@@ -825,8 +870,13 @@ class Database:
         counter: dict[str, int] = {}
         for r in rows:
             msg = (r["last_error"] or "(ไม่ได้บันทึกเหตุผล)").strip()
-            key = msg.split(":")[0][:60] if ":" in msg else msg[:60]
-            counter[key] = counter.get(key, 0) + 1
+            # 🔴 เอาเฉพาะบรรทัดแรก ก่อนตัดความยาว
+            # ข้อความผิดพลาดหลายอันมีคำอธิบายเพิ่มในบรรทัดถัดไป
+            # ถ้าตัดด้วยจำนวนตัวอักษรเฉย ๆ จะได้เศษของบรรทัดที่สอง
+            # มาห้อยท้ายในตารางสรุป ซึ่งอ่านแล้วงง
+            first = msg.splitlines()[0].strip()
+            key = first.split(":")[0] if ":" in first else first
+            counter[key.strip()[:60]] = counter.get(key.strip()[:60], 0) + 1
         return sorted(counter.items(), key=lambda kv: -kv[1])
 
     def compute_cost_summary(self, run_id: int | None = None) -> dict[str, float]:

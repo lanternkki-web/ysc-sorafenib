@@ -668,3 +668,169 @@ def test_failure_reasons_handles_missing_message(make_db):
         "UPDATE jobs SET status='failed', last_error=NULL WHERE id=?", (job_id,))
     db.conn.commit()
     assert db.failure_reasons() == [("(ไม่ได้บันทึกเหตุผล)", 1)]
+
+
+# ===========================================================================
+# 🔴 "ยังทำงานอยู่ไหม" — คำถามที่จำนวนงานค้างตอบไม่ได้
+#
+# ถ้าโปรแกรม docking ตายกลางคัน ตัวเลข pending จะค้างอยู่เท่าเดิมตลอดไป
+# โดยไม่มีอะไรบอก ผู้ใช้จะนั่งรอข้ามคืนโดยไม่รู้ว่าไม่มีอะไรเกิดขึ้นแล้ว
+# เวลาของคะแนนล่าสุดคือสัญญาณที่ตรงที่สุด
+# ===========================================================================
+
+def _score_some(db, n, at):
+    """บันทึกคะแนน n งาน โดยกำหนดเวลาที่บันทึกเอง"""
+    run_id = db.start_run(command="test")
+    ids = [r["id"] for r in db.conn.execute(
+        "SELECT id FROM jobs WHERE status='pending' ORDER BY id LIMIT ?", (n,))]
+    for job_id in ids:
+        db.complete_job(job_id=job_id, run_id=run_id, affinity=-9.0,
+                        wall_seconds=1.0, cpu_seconds=1.0, vina_version="1.2.7")
+    db.conn.execute("UPDATE scores SET created_at = ? WHERE job_id IN ({})"
+                    .format(",".join("?" * len(ids))), [at, *ids])
+    db.conn.commit()
+    return ids
+
+
+def test_activity_reports_no_scores_yet(make_db):
+    db = make_db()
+    seed_jobs(db, 5)
+    act = db.recent_activity()
+    assert act["seconds_since"] is None
+    assert act["n_total"] == 0
+
+
+def test_activity_detects_a_running_worker(make_db):
+    """คะแนนเพิ่งถูกบันทึก = ยังทำงานอยู่"""
+    clock = [1_000_000.0]
+    db = make_db(clock=lambda: clock[0])
+    seed_jobs(db, 10)
+    _score_some(db, 3, at=clock[0] - 30)        # 30 วินาทีที่แล้ว
+
+    act = db.recent_activity()
+    assert act["seconds_since"] == pytest.approx(30, abs=2)
+    assert act["n_recent"] == 3
+
+
+def test_activity_detects_a_dead_worker(make_db):
+    """
+    🔴 คะแนนล่าสุดนานมากแล้ว = โปรแกรมตายไปแล้ว
+    ถ้าดูแต่ pending จะแยกกรณีนี้จาก "กำลังทำงานช้า ๆ" ไม่ออกเลย
+    """
+    clock = [1_000_000.0]
+    db = make_db(clock=lambda: clock[0])
+    seed_jobs(db, 10)
+    _score_some(db, 3, at=clock[0] - 7200)      # 2 ชั่วโมงที่แล้ว
+
+    act = db.recent_activity(window_minutes=10)
+    assert act["seconds_since"] == pytest.approx(7200, abs=5)
+    assert act["n_recent"] == 0, "ในหน้าต่าง 10 นาทีต้องไม่มีงานเสร็จเลย"
+    assert act["jobs_per_hour"] == 0.0
+
+
+def test_activity_measures_real_throughput(make_db):
+    """
+    ความเร็วจริงจากงานที่เพิ่งเสร็จ ใช้ประมาณเวลาที่เหลือได้แม่นกว่า
+    ค่าเฉลี่ยตลอดทั้งการรัน ซึ่งรวมช่วงที่เครื่องหยุดไปด้วย
+    """
+    clock = [1_000_000.0]
+    db = make_db(clock=lambda: clock[0])
+    seed_jobs(db, 20)
+    _score_some(db, 5, at=clock[0] - 60)        # 5 งานในนาทีที่ผ่านมา
+
+    act = db.recent_activity(window_minutes=10)
+    assert act["n_recent"] == 5
+    assert act["jobs_per_hour"] == pytest.approx(30.0)   # 5 งาน / 10 นาที
+
+
+def test_failure_summary_uses_only_the_first_line(make_db):
+    """
+    🔴 ข้อความผิดพลาดหลายอันมีคำอธิบายเพิ่มในบรรทัดถัดไป
+    ถ้าตัดด้วยจำนวนตัวอักษรเฉย ๆ จะได้เศษของบรรทัดที่สองห้อยท้าย
+    ในตารางสรุป ซึ่งอ่านแล้วงง (เจอจริงในผลลัพธ์ของผู้ใช้)
+    """
+    db = make_db()
+    seed_jobs(db, 5)
+    _fail_jobs(db, [
+        "vina ใช้เวลาเกินกำหนด (900 วินาที) — ถูกหยุดการทำงาน\n"
+        "อาจเกิดจาก box ใหญ่เกินไปหรือโมเลกุลมีพันธะหมุนได้มากผิดปกติ",
+        "vina ใช้เวลาเกินกำหนด (900 วินาที) — ถูกหยุดการทำงาน\n"
+        "อาจเกิดจาก box ใหญ่เกินไป",
+    ])
+    reasons = db.failure_reasons()
+    assert len(reasons) == 1
+    key = reasons[0][0]
+    assert "\n" not in key
+    assert "อาจเกิด" not in key, "เศษบรรทัดที่สองไม่ควรติดมา"
+
+
+# ===========================================================================
+# เลือกจองเฉพาะงานของสารกลุ่มหนึ่ง (claim_job(source=...))
+# ===========================================================================
+
+def _seed_one(db, source: str, receptor_id: int, tag: str) -> int:
+    """สร้างโมเลกุล 1 ตัวที่ติดป้าย source ที่กำหนด คืน job_id"""
+    mol = db.add_molecule(smiles="CCO", inchikey=tag + "-AAAAAAAAAA-N",
+                          source=source)
+    st = db.add_structure(molecule_id=mol, protonation_state="s0",
+                          smiles="CCO", inchikey=tag + "-AAAAAAAAAA-N")
+    job_id, _ = db.enqueue_job(structure_id=st, receptor_id=receptor_id,
+                               exhaustiveness=8, seed=42, vina_version="1.2.7")
+    return job_id
+
+
+def test_claim_job_can_be_limited_to_one_source(make_db):
+    """
+    🔴 ต้องเลือก dock เฉพาะสารกลุ่มที่ต้องการก่อนได้
+
+    เคสจริง: คิวมีงานค้าง 4,065 ชิ้น งานที่ขั้นตอน evaluate ต้องใช้มีแค่ 117 ชิ้น
+    แต่ดันอยู่ "ท้ายคิว" เพราะ id สูงกว่า การรัน dock เฉย ๆ จะไล่จาก id น้อยไปมาก
+    คือทำงานอีก 3,948 ชิ้น (~11 ชั่วโมงบนสองเครื่อง) ก่อนจะถึงงานที่ต้องใช้จริง
+
+    ถ้าไม่มีตัวกรองนี้ ทางเลือกเดียวคือรอทั้งคิว หรือลบงานที่เหลือทิ้ง
+    ซึ่งทั้งสองทางแย่กว่าการเลือกทำก่อน
+    """
+    db = make_db()
+    rec = seed_receptor(db)
+    _early = _seed_one(db, "legacy_import", rec, "AAAAAAAAAAAAAA")   # id น้อยกว่า
+    wanted = _seed_one(db, "validation", rec, "BBBBBBBBBBBBBB")      # id มากกว่า
+
+    job = db.claim_job(source="validation")
+    assert job is not None, "ต้องหางานของกลุ่มนี้เจอ แม้ id จะอยู่ท้ายคิว"
+    assert job["id"] == wanted, "ต้องข้ามงานกลุ่มอื่นที่ id น้อยกว่าไป"
+
+
+def test_claim_job_with_source_returns_none_when_that_group_is_done(make_db):
+    """หมดงานของกลุ่มนั้นแล้วต้องคืน None ไม่ใช่ไปหยิบงานกลุ่มอื่นมาแทน"""
+    db = make_db()
+    rec = seed_receptor(db)
+    _seed_one(db, "legacy_import", rec, "CCCCCCCCCCCCCC")
+    only = _seed_one(db, "validation", rec, "DDDDDDDDDDDDDD")
+
+    assert db.claim_job(source="validation")["id"] == only
+    assert db.claim_job(source="validation") is None, \
+        "ต้องไม่หลุดไปหยิบงานของ legacy_import มาทำ"
+
+
+def test_claim_job_without_source_still_takes_everything(make_db):
+    """ไม่ใส่ตัวกรอง = พฤติกรรมเดิม ไล่ตาม id จากน้อยไปมาก"""
+    db = make_db()
+    rec = seed_receptor(db)
+    first = _seed_one(db, "legacy_import", rec, "EEEEEEEEEEEEEE")
+    _second = _seed_one(db, "validation", rec, "FFFFFFFFFFFFFF")
+
+    assert db.claim_job()["id"] == first
+
+
+def test_source_filter_combines_with_shard(make_db):
+    """ตัวกรอง source ต้องใช้ร่วมกับการแบ่ง shard ได้ ไม่ใช่เลือกได้อย่างเดียว"""
+    db = make_db()
+    rec = seed_receptor(db)
+    ids = [_seed_one(db, "validation", rec, "G{:013d}".format(i)) for i in range(6)]
+
+    seen = []
+    while (job := db.claim_job(shard=0, of=2, source="validation")) is not None:
+        seen.append(job["id"])
+    assert seen, "ต้องได้งานบ้าง"
+    assert all(i % 2 == 0 for i in seen), "ต้องได้เฉพาะงานของ shard 0"
+    assert set(seen) <= set(ids)

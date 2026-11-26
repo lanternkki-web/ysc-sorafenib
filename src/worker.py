@@ -294,12 +294,14 @@ class Worker:
         shard: int | None = None,
         of: int | None = None,
         dock_fn=dock_structure,
+        source: str | None = None,
     ) -> None:
         self.db = db
         self.config = config
         self.run_id = run_id
         self.shard = shard
         self.of = of
+        self.source = source
         self.dock_fn = dock_fn
         self.stop_requested = False
         self._current_job_id: int | None = None
@@ -326,7 +328,8 @@ class Worker:
             if max_jobs is not None and stats.n_total >= max_jobs:
                 break
 
-            job = self.db.claim_job(shard=self.shard, of=self.of)
+            job = self.db.claim_job(shard=self.shard, of=self.of,
+                                    source=self.source)
             if job is None:
                 if self.db.requeue_stale_jobs():
                     continue          # มีงานค้างถูกคืนมา ลองใหม่
@@ -441,6 +444,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_run.add_argument("--shard", type=int)
     p_run.add_argument("--of", type=int)
     p_run.add_argument("--max-jobs", type=int)
+    p_run.add_argument(
+        "--source", default=None,
+        help="ทำเฉพาะงานของสารกลุ่มนี้ก่อน เช่น validation หรือ reference "
+             "(ไม่ใส่ = ไล่ทั้งคิวตามลำดับ id)")
     p_run.add_argument("--quiet", action="store_true")
 
     p_st = sub.add_parser("status", help="ดูสถานะคิว")
@@ -484,6 +491,36 @@ def main(argv: Sequence[str] | None = None) -> int:
                 est = remaining * cost["mean_cpu_seconds"] / 3600
                 print("  เหลืออีกประมาณ          : {:.1f} CPU-hours".format(est))
 
+        # 🔴 "ยังทำงานอยู่ไหม" เป็นคำถามที่จำนวนงานค้างตอบไม่ได้
+        # ถ้าโปรแกรมตายกลางคัน ตัวเลขจะค้างเท่าเดิมตลอดไปโดยไม่มีอะไรบอก
+        act = db.recent_activity()
+        print()
+        if act["seconds_since"] is None:
+            print("  ยังไม่เคยมีคะแนนถูกบันทึกเลย")
+        else:
+            mins = act["seconds_since"] / 60.0
+            if mins < 2:
+                state = "🟢 กำลังทำงานอยู่"
+            elif mins < 20:
+                state = "🟡 เงียบไป {:.0f} นาที".format(mins)
+            else:
+                state = "🔴 หยุดไปแล้ว (เงียบ {:.1f} ชั่วโมง)".format(mins / 60)
+            print("  สถานะตอนนี้             : {}".format(state))
+            print("  คะแนนล่าสุดบันทึกเมื่อ   : {:.1f} นาทีที่แล้ว".format(mins))
+            if act["n_recent"]:
+                print("  {:.0f} นาทีที่ผ่านมาทำได้   : {:,} งาน "
+                      "({:,.0f} งาน/ชั่วโมง)".format(
+                          act["window_minutes"], act["n_recent"],
+                          act["jobs_per_hour"]))
+                remaining = counts.get("pending", 0)
+                if remaining and act["jobs_per_hour"] > 0:
+                    hours = remaining / act["jobs_per_hour"]
+                    print("  คาดว่าจะเสร็จในอีก       : {:.1f} ชั่วโมง "
+                          "(จากความเร็วจริงตอนนี้)".format(hours))
+            else:
+                print("  {:.0f} นาทีที่ผ่านมา        : ไม่มีงานเสร็จเลย".format(
+                    act["window_minutes"]))
+
         # 🔴 ถ้ามีงานล้มเหลว ต้องบอกด้วยว่าเพราะอะไร ไม่ใช่บอกแค่จำนวน
         #
         # เหตุผลเก็บอยู่ในคอลัมน์ jobs.last_error มาตลอด แต่ไม่มีคำสั่งไหน
@@ -518,8 +555,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     # ตรวจไฟล์ receptor ก่อนเริ่ม ไม่ใช่หลังจาก dock ไปแล้วหลายชั่วโมง
     verify_receptor_files(db)
 
-    run_id = db.start_run(command="worker run shard={} of={}".format(args.shard, args.of))
-    worker = Worker(db, config, run_id, shard=args.shard, of=args.of)
+    run_id = db.start_run(command="worker run shard={} of={}{}".format(
+        args.shard, args.of,
+        " source={}".format(args.source) if args.source else ""))
+    worker = Worker(db, config, run_id, shard=args.shard, of=args.of,
+                    source=args.source)
 
     signal.signal(signal.SIGINT, worker.request_stop)
     try:

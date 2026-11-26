@@ -247,6 +247,58 @@ def test_caption_file_lists_every_figure(tmp_path):
     assert "ยังไม่ได้สร้าง" in text
 
 
+def test_only_one_figure_does_not_erase_the_others_captions(tmp_path):
+    """
+    🔴 รัน --only แล้วคำอธิบายของรูปอื่นต้องไม่หาย
+
+    เคสจริงที่เกิดขึ้น: รูปถูกสร้างครบ 8 รูป แล้วรัน `figures --only mmp`
+    ทีหลัง ไฟล์คำอธิบายถูกเขียนทับเหลือรูปเดียว คำอธิบายของอีก 7 รูปหายไป
+    โดยไม่มีสัญญาณเตือน — รูปยังอยู่บนดิสก์ครบ แต่ไฟล์ที่ใช้ทำโปสเตอร์บอกว่ามีรูปเดียว
+
+    เป็นบั๊กที่เงียบมาก เพราะคำสั่งรายงานว่าสำเร็จ และจะไปโผล่ตอนทำโปสเตอร์
+    ซึ่งเป็นตอนที่ไม่มีเวลาแก้แล้ว
+    """
+    from src.figures import FigureResult
+
+    out = tmp_path / "figures"
+    out.mkdir()
+    # รูปที่สร้างไว้ก่อนหน้านี้ ยังอยู่บนดิสก์
+    (out / "fig_pareto.png").write_bytes(b"x")
+    (out / "fig_pareto.svg").write_bytes(b"x")
+    (out / "fig_scores.png").write_bytes(b"x")
+
+    # รอบนี้รันแค่ mmp รูปเดียว
+    results = [FigureResult("mmp", written=[str(out / "fig_mmp.png")])]
+    text = write_caption_file(results, out / "cap.md").read_text(encoding="utf-8")
+
+    assert "fig_mmp" in text, "รูปที่สร้างรอบนี้ต้องอยู่"
+    assert "fig_pareto" in text, "รูปที่มีอยู่บนดิสก์แล้วต้องไม่หายไปจากคำอธิบาย"
+    assert "fig_scores" in text, "รูปที่มีอยู่บนดิสก์แล้วต้องไม่หายไปจากคำอธิบาย"
+    assert "ภูมิทัศน์ความเลือกจำเพาะ" in text, "ต้องมีคำอธิบายไทยของ pareto ด้วย"
+    assert "fig_pareto.png" in text, "ต้องบอก path ของไฟล์ที่มีอยู่จริง"
+
+
+def test_caption_file_covers_all_figures_in_registry_order(tmp_path):
+    """
+    ไฟล์คำอธิบายต้องครอบคลุมทุกรูปในทะเบียน เรียงลำดับคงที่
+
+    ลำดับคงที่สำคัญเพราะจะคัดลอกไปวางในโปสเตอร์ ถ้าลำดับเปลี่ยนไปตาม
+    ลำดับที่รันในแต่ละรอบ จะเทียบกับรอบก่อนไม่ได้
+    """
+    from src.figures import FigureResult
+
+    out = tmp_path / "figures"
+    out.mkdir()
+    text = write_caption_file([FigureResult("mmp", written=["a.png"])],
+                              out / "cap.md").read_text(encoding="utf-8")
+
+    for name in FIGURES:
+        assert "fig_{}".format(name) in text, name
+
+    positions = [text.index("## fig_{}".format(n)) for n in FIGURES]
+    assert positions == sorted(positions), "ลำดับต้องตรงกับทะเบียน FIGURES"
+
+
 def test_every_figure_has_a_thai_caption():
     """ทุกรูปต้องมีคำอธิบายไทยไว้วางใต้รูปในโปสเตอร์"""
     for name, (_func, caption) in FIGURES.items():
