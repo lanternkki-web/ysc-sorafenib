@@ -621,23 +621,65 @@ def write_caption_file(
 
     ป้ายในรูปเป็นภาษาอังกฤษ แต่โปสเตอร์เป็นภาษาไทย ไฟล์นี้จึงเป็นสะพาน
     ให้คัดลอกไปวางใต้รูปได้เลย ไม่ต้องมานั่งนึกใหม่ตอนทำโปสเตอร์
+
+    🔴 ครอบคลุมทุกรูปในทะเบียน ไม่ใช่แค่รูปที่สร้างในรอบนี้
+
+    รูปที่ไม่ได้สร้างรอบนี้แต่มีไฟล์อยู่บนดิสก์แล้ว ยังต้องมีคำอธิบายอยู่
+    เพราะไฟล์นี้คือสิ่งที่ใช้ทำโปสเตอร์ มันต้องบอกว่า "ตอนนี้มีรูปอะไรให้ใช้"
+    ไม่ใช่ "รอบล่าสุดสร้างอะไร"
+
+    เคสจริงที่เคยเกิด: สร้างครบ 8 รูป แล้วรัน `figures --only mmp` ทีหลัง
+    ไฟล์ถูกเขียนทับเหลือรูปเดียว คำอธิบายของอีก 7 รูปหายไปโดยไม่มีสัญญาณเตือน
+    รูปยังอยู่บนดิสก์ครบ แต่ไฟล์ที่ใช้ทำโปสเตอร์บอกว่ามีรูปเดียว
+
+    ลำดับยึดตามทะเบียน `FIGURES` ไม่ใช่ลำดับที่รัน เพื่อให้เทียบกับรอบก่อนได้
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
+    out_dir = path.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    by_name = {r.name: r for r in results}
+
     lines = ["# คำอธิบายรูปสำหรับโปสเตอร์", ""]
-    for r in results:
-        _func, caption = FIGURES[r.name]
-        lines.append("## fig_{}".format(r.name))
+    for name in FIGURES:
+        _func, caption = FIGURES[name]
+        lines.append("## fig_{}".format(name))
         lines.append("")
-        if r.ok:
-            lines.append(caption)
-            lines.append("")
-            for w in r.written:
-                lines.append("- `{}`".format(w))
+
+        result = by_name.get(name)
+        if result is not None and result.ok:
+            written: list[str] = list(result.written)
+        elif result is not None:
+            # รอบนี้ข้ามไป — แต่ถ้าเคยสร้างไว้ก่อนหน้านี้ก็ยังใช้ได้
+            written = _existing_figure_files(out_dir, name)
+            if not written:
+                lines.append("⬜ ยังไม่ได้สร้าง — {}".format(result.skipped_reason))
+                lines.append("")
+                continue
         else:
-            lines.append("⬜ ยังไม่ได้สร้าง — {}".format(r.skipped_reason))
+            # ไม่ได้อยู่ในรอบนี้เลย — ดูว่ามีไฟล์เก่าอยู่ไหม
+            written = _existing_figure_files(out_dir, name)
+            if not written:
+                lines.append("⬜ ยังไม่ได้สร้าง — ไม่ได้รันรูปนี้")
+                lines.append("")
+                continue
+
+        lines.append(caption)
         lines.append("")
+        for w in written:
+            lines.append("- `{}`".format(w))
+        lines.append("")
+
     path.write_text("\n".join(lines), encoding="utf-8")
     return path
+
+
+def _existing_figure_files(out_dir: Path, name: str) -> list[str]:
+    """ไฟล์รูปของ `name` ที่มีอยู่บนดิสก์แล้ว เรียงตามนามสกุลให้ลำดับคงที่"""
+    try:
+        found = sorted(out_dir.glob("fig_{}.*".format(name)))
+    except OSError:
+        return []
+    return [str(p) for p in found if p.is_file()]
 
 
 # ===========================================================================
