@@ -440,3 +440,67 @@ def test_enqueue_skips_reference_compounds(tmp_path, base_config):
              JOIN molecules  m  ON m.id = st.molecule_id""").fetchall()
     assert {r["source"] for r in rows} == {"legacy_import"}
     db.close()
+
+
+# ===========================================================================
+# dock --source : เลือกทำงานของสารกลุ่มหนึ่งก่อน
+# ===========================================================================
+
+def test_dock_accepts_a_source_filter(capsys):
+    """
+    `dock --source <ชื่อกลุ่ม>` ต้องมีจริงและโผล่ในหน้า help
+
+    เคสจริง: คิวค้าง 4,065 ชิ้น แต่ขั้นตอน evaluate ต้องใช้แค่ 117 ชิ้น
+    ซึ่งอยู่ท้ายคิว การไม่มีตัวกรองแปลว่าต้องรออีก ~11 ชั่วโมงบนสองเครื่อง
+    ก่อนจะได้ผลที่ต้องการ
+    """
+    from src.worker import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["run", "--help"])
+    assert exc.value.code == 0
+    assert "--source" in capsys.readouterr().out
+
+
+def test_worker_passes_the_source_filter_to_claim_job(make_db, base_config):
+    """
+    Worker ต้องส่งตัวกรองลงไปถึง claim_job จริง ไม่ใช่แค่รับ argument ไว้เฉย ๆ
+
+    ถ้าแค่รับไว้แล้วไม่ส่งต่อ คำสั่งจะดู "ทำงาน" แต่กลับไปไล่คิวทั้งหมดเหมือนเดิม
+    ซึ่งเป็นความล้มเหลวแบบเงียบที่จะรู้ตัวตอนผ่านไปหลายชั่วโมงแล้ว
+    """
+    from src.worker import Worker
+
+    db = make_db()
+    run_id = db.start_run(command="test")
+    worker = Worker(db, base_config, run_id, source="validation")
+
+    seen: list[dict] = []
+    original = db.claim_job
+
+    def spy(**kwargs):
+        seen.append(dict(kwargs))
+        return original(**kwargs)
+
+    db.claim_job = spy          # type: ignore[method-assign]
+    worker.run(max_jobs=1, verbose=False)
+
+    assert seen, "ต้องเรียก claim_job"
+    assert seen[0].get("source") == "validation", \
+        "ตัวกรองต้องถูกส่งลงไปถึง claim_job"
+
+
+def test_worker_without_source_does_not_filter(make_db, base_config):
+    """ไม่ใส่ --source = พฤติกรรมเดิม ต้องไม่กรองอะไรเลย"""
+    from src.worker import Worker
+
+    db = make_db()
+    run_id = db.start_run(command="test")
+    worker = Worker(db, base_config, run_id)
+
+    seen: list[dict] = []
+    original = db.claim_job
+    db.claim_job = lambda **kw: (seen.append(dict(kw)), original(**kw))[1]  # type: ignore
+    worker.run(max_jobs=1, verbose=False)
+
+    assert seen and seen[0].get("source") is None

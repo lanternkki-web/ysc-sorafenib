@@ -294,12 +294,14 @@ class Worker:
         shard: int | None = None,
         of: int | None = None,
         dock_fn=dock_structure,
+        source: str | None = None,
     ) -> None:
         self.db = db
         self.config = config
         self.run_id = run_id
         self.shard = shard
         self.of = of
+        self.source = source
         self.dock_fn = dock_fn
         self.stop_requested = False
         self._current_job_id: int | None = None
@@ -326,7 +328,8 @@ class Worker:
             if max_jobs is not None and stats.n_total >= max_jobs:
                 break
 
-            job = self.db.claim_job(shard=self.shard, of=self.of)
+            job = self.db.claim_job(shard=self.shard, of=self.of,
+                                    source=self.source)
             if job is None:
                 if self.db.requeue_stale_jobs():
                     continue          # มีงานค้างถูกคืนมา ลองใหม่
@@ -441,6 +444,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_run.add_argument("--shard", type=int)
     p_run.add_argument("--of", type=int)
     p_run.add_argument("--max-jobs", type=int)
+    p_run.add_argument(
+        "--source", default=None,
+        help="ทำเฉพาะงานของสารกลุ่มนี้ก่อน เช่น validation หรือ reference "
+             "(ไม่ใส่ = ไล่ทั้งคิวตามลำดับ id)")
     p_run.add_argument("--quiet", action="store_true")
 
     p_st = sub.add_parser("status", help="ดูสถานะคิว")
@@ -548,8 +555,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     # ตรวจไฟล์ receptor ก่อนเริ่ม ไม่ใช่หลังจาก dock ไปแล้วหลายชั่วโมง
     verify_receptor_files(db)
 
-    run_id = db.start_run(command="worker run shard={} of={}".format(args.shard, args.of))
-    worker = Worker(db, config, run_id, shard=args.shard, of=args.of)
+    run_id = db.start_run(command="worker run shard={} of={}{}".format(
+        args.shard, args.of,
+        " source={}".format(args.source) if args.source else ""))
+    worker = Worker(db, config, run_id, shard=args.shard, of=args.of,
+                    source=args.source)
 
     signal.signal(signal.SIGINT, worker.request_stop)
     try:

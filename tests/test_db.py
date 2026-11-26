@@ -762,3 +762,75 @@ def test_failure_summary_uses_only_the_first_line(make_db):
     key = reasons[0][0]
     assert "\n" not in key
     assert "อาจเกิด" not in key, "เศษบรรทัดที่สองไม่ควรติดมา"
+
+
+# ===========================================================================
+# เลือกจองเฉพาะงานของสารกลุ่มหนึ่ง (claim_job(source=...))
+# ===========================================================================
+
+def _seed_one(db, source: str, receptor_id: int, tag: str) -> int:
+    """สร้างโมเลกุล 1 ตัวที่ติดป้าย source ที่กำหนด คืน job_id"""
+    mol = db.add_molecule(smiles="CCO", inchikey=tag + "-AAAAAAAAAA-N",
+                          source=source)
+    st = db.add_structure(molecule_id=mol, protonation_state="s0",
+                          smiles="CCO", inchikey=tag + "-AAAAAAAAAA-N")
+    job_id, _ = db.enqueue_job(structure_id=st, receptor_id=receptor_id,
+                               exhaustiveness=8, seed=42, vina_version="1.2.7")
+    return job_id
+
+
+def test_claim_job_can_be_limited_to_one_source(make_db):
+    """
+    🔴 ต้องเลือก dock เฉพาะสารกลุ่มที่ต้องการก่อนได้
+
+    เคสจริง: คิวมีงานค้าง 4,065 ชิ้น งานที่ขั้นตอน evaluate ต้องใช้มีแค่ 117 ชิ้น
+    แต่ดันอยู่ "ท้ายคิว" เพราะ id สูงกว่า การรัน dock เฉย ๆ จะไล่จาก id น้อยไปมาก
+    คือทำงานอีก 3,948 ชิ้น (~11 ชั่วโมงบนสองเครื่อง) ก่อนจะถึงงานที่ต้องใช้จริง
+
+    ถ้าไม่มีตัวกรองนี้ ทางเลือกเดียวคือรอทั้งคิว หรือลบงานที่เหลือทิ้ง
+    ซึ่งทั้งสองทางแย่กว่าการเลือกทำก่อน
+    """
+    db = make_db()
+    rec = seed_receptor(db)
+    _early = _seed_one(db, "legacy_import", rec, "AAAAAAAAAAAAAA")   # id น้อยกว่า
+    wanted = _seed_one(db, "validation", rec, "BBBBBBBBBBBBBB")      # id มากกว่า
+
+    job = db.claim_job(source="validation")
+    assert job is not None, "ต้องหางานของกลุ่มนี้เจอ แม้ id จะอยู่ท้ายคิว"
+    assert job["id"] == wanted, "ต้องข้ามงานกลุ่มอื่นที่ id น้อยกว่าไป"
+
+
+def test_claim_job_with_source_returns_none_when_that_group_is_done(make_db):
+    """หมดงานของกลุ่มนั้นแล้วต้องคืน None ไม่ใช่ไปหยิบงานกลุ่มอื่นมาแทน"""
+    db = make_db()
+    rec = seed_receptor(db)
+    _seed_one(db, "legacy_import", rec, "CCCCCCCCCCCCCC")
+    only = _seed_one(db, "validation", rec, "DDDDDDDDDDDDDD")
+
+    assert db.claim_job(source="validation")["id"] == only
+    assert db.claim_job(source="validation") is None, \
+        "ต้องไม่หลุดไปหยิบงานของ legacy_import มาทำ"
+
+
+def test_claim_job_without_source_still_takes_everything(make_db):
+    """ไม่ใส่ตัวกรอง = พฤติกรรมเดิม ไล่ตาม id จากน้อยไปมาก"""
+    db = make_db()
+    rec = seed_receptor(db)
+    first = _seed_one(db, "legacy_import", rec, "EEEEEEEEEEEEEE")
+    _second = _seed_one(db, "validation", rec, "FFFFFFFFFFFFFF")
+
+    assert db.claim_job()["id"] == first
+
+
+def test_source_filter_combines_with_shard(make_db):
+    """ตัวกรอง source ต้องใช้ร่วมกับการแบ่ง shard ได้ ไม่ใช่เลือกได้อย่างเดียว"""
+    db = make_db()
+    rec = seed_receptor(db)
+    ids = [_seed_one(db, "validation", rec, "G{:013d}".format(i)) for i in range(6)]
+
+    seen = []
+    while (job := db.claim_job(shard=0, of=2, source="validation")) is not None:
+        seen.append(job["id"])
+    assert seen, "ต้องได้งานบ้าง"
+    assert all(i % 2 == 0 for i in seen), "ต้องได้เฉพาะงานของ shard 0"
+    assert set(seen) <= set(ids)
