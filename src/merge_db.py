@@ -270,15 +270,40 @@ def compare_configs(hashes: dict[str, set[str]]) -> list[str]:
     cache_key ถูกคำนวณตอน enqueue ถ้ามีคนแก้ config.yaml *หลัง* คัดลอกคิวไปแล้ว
     คิวจะยังเหมือนเดิมทุกประการ แต่ vina จะถูกเรียกด้วยพารามิเตอร์คนละชุด
     ร่องรอยเดียวที่เหลืออยู่คือ config_hash ที่ตาราง runs บันทึกไว้ตอนรัน
+
+    🔴 เงื่อนไขที่ถูกต้องคือ "ไม่ตรงกันระหว่างเครื่อง" ไม่ใช่ "มีหลายรุ่น"
+    ------------------------------------------------------------------
+    โครงงานที่รันข้ามหลายสัปดาห์ย่อมมี config หลายรุ่นเป็นเรื่องปกติ
+    เช่น เพิ่ม receptor ตัวที่สองลง config.yaml ระหว่างทาง ทุกเครื่องที่
+    `git pull` เหมือนกันก็จะมีคะแนนจาก config ทุกรุ่นเหมือนกันทั้งหมด
+
+        config 353dbd9d ใช้โดย: ของเพื่อน, ของเรา
+        config 8b1d16dc ใช้โดย: ของเพื่อน, ของเรา
+        config e5f2275f ใช้โดย: ของเพื่อน, ของเรา
+
+    แบบนี้ไม่มีเครื่องไหนใช้ config ที่อีกเครื่องไม่ได้ใช้ — ไม่มีอะไรขัดกัน
+    เวอร์ชันแรกนับแค่จำนวน hash จึงเตือนและปฏิเสธการรวมผลทั้งที่ข้อมูลถูกต้อง
+    ซึ่งแย่กว่าการไม่ตรวจเลย เพราะผู้ใช้จะเริ่มเพิกเฉยต่อคำเตือนทุกอัน
+
+    จึงรายงานเฉพาะ hash ที่ "บางเครื่องมี บางเครื่องไม่มี" เท่านั้น
     """
-    all_hashes = sorted({h for hs in hashes.values() for h in hs})
-    if len(all_hashes) < 2:
+    if len(hashes) < 2:
         return []
+
+    all_hashes = sorted({h for hs in hashes.values() for h in hs})
+    labels = set(hashes)
 
     problems: list[str] = []
     for h in all_hashes:
-        who = sorted(Path(lbl).name for lbl, hs in hashes.items() if h in hs)
-        problems.append("config {} ใช้โดย: {}".format(h[:16], ", ".join(who)))
+        has = {lbl for lbl, hs in hashes.items() if h in hs}
+        if has == labels:
+            continue                      # ทุกเครื่องใช้เหมือนกัน ไม่ใช่ปัญหา
+        missing = sorted(Path(lbl).name for lbl in labels - has)
+        problems.append(
+            "config {} ใช้โดย: {}  แต่ไม่มีใน: {}".format(
+                h[:16],
+                ", ".join(sorted(Path(lbl).name for lbl in has)),
+                ", ".join(missing)))
     return problems
 
 

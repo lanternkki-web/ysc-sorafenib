@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import seed_jobs
+from conftest import seed_jobs, seed_receptor
 from src.db import Database
 from src.merge_db import merge_databases
 
@@ -532,3 +532,95 @@ def test_a_directory_is_not_mistaken_for_a_missing_file(tmp_path):
     with pytest.raises(SetupError) as exc:
         open_readonly(tmp_path)
     assert "โฟลเดอร์" in str(exc.value)
+
+
+# ===========================================================================
+# compare_configs — เตือนเฉพาะตอนที่เครื่องใช้ config ไม่ตรงกันจริง
+# ===========================================================================
+
+def test_same_config_history_on_every_machine_is_not_a_mismatch():
+    """
+    🔴 config ที่เปลี่ยนไปตามเวลา แต่เปลี่ยนเหมือนกันทุกเครื่อง ไม่ใช่ความไม่ตรงกัน
+
+    เคสจริง: โครงงานรันข้ามหลายสัปดาห์ ระหว่างนั้นมีการเพิ่ม receptor ตัวที่สอง
+    ลง config.yaml ทำให้ config hash เปลี่ยน ทั้งสองเครื่อง `git pull` เหมือนกัน
+    จึงมีคะแนนจาก config ทั้งสามรุ่นเหมือนกันทั้งคู่
+
+        config 353dbd9d ใช้โดย: ของเพื่อน, ของเรา
+        config 8b1d16dc ใช้โดย: ของเพื่อน, ของเรา
+        config e5f2275f ใช้โดย: ของเพื่อน, ของเรา
+
+    ไม่มีเครื่องไหนใช้ config ที่อีกเครื่องไม่ได้ใช้เลย — ไม่มีอะไรขัดกัน
+    แต่โค้ดเดิมเตือนเพราะนับแค่ว่า "มี hash มากกว่าหนึ่งอัน"
+    ผลคือ merge-db ปฏิเสธไม่ยอมรวมผล ทั้งที่ข้อมูลถูกต้องทุกอย่าง
+    """
+    from src.merge_db import compare_configs
+
+    hashes = {
+        "ของเรา":    {"aaa", "bbb", "ccc"},
+        "ของเพื่อน": {"aaa", "bbb", "ccc"},
+    }
+    assert compare_configs(hashes) == []
+
+
+def test_a_config_used_by_only_one_machine_is_a_mismatch():
+    """
+    เครื่องหนึ่งใช้ config ที่อีกเครื่องไม่ได้ใช้ = อันตรายจริง ต้องเตือน
+
+    นี่คือกรณีที่กลไกนี้ถูกสร้างมาเพื่อจับ: มีคนแก้ config.yaml หลังคัดลอกคิว
+    ไปแล้ว คิวยังเหมือนเดิมทุกประการ แต่ vina ถูกเรียกด้วยพารามิเตอร์คนละชุด
+    """
+    from src.merge_db import compare_configs
+
+    problems = compare_configs({
+        "ของเรา":    {"aaa", "bbb"},
+        "ของเพื่อน": {"aaa"},
+    })
+    assert problems, "ต้องเตือน"
+    assert any("bbb"[:16] in p for p in problems), "ต้องบอกว่า hash ไหนที่ไม่ตรง"
+    assert all("aaa"[:16] not in p for p in problems), \
+        "hash ที่ทุกเครื่องใช้เหมือนกัน ไม่ควรถูกรายงานว่าเป็นปัญหา"
+
+
+def test_single_source_is_never_a_mismatch():
+    """ไฟล์เดียวจะขัดกับใครไม่ได้ ต่อให้มี config หลายรุ่นก็ตาม"""
+    from src.merge_db import compare_configs
+    assert compare_configs({"ของเรา": {"aaa", "bbb", "ccc"}}) == []
+
+
+def test_merge_is_allowed_when_config_history_matches(tmp_path, base_config):
+    """
+    ปลายทางของบั๊กนี้: ต้องรวมผลได้จริง ไม่ใช่แค่ compare_configs คืนค่าว่าง
+
+    ถ้าข้อนี้ไม่ผ่าน แปลว่าผู้ใช้ยังรวมผลไม่ได้อยู่ดี
+    """
+    import copy as _copy
+
+    from src.db import Database
+    from src.merge_db import merge_databases
+
+    paths = []
+    for i, name in enumerate(("a.sqlite", "b.sqlite")):
+        cfg = _copy.deepcopy(base_config)
+        db = Database(tmp_path / name, config=cfg, worker_id="M{}".format(i))
+        db.init_schema()
+        rec = seed_receptor(db)
+        job_ids = seed_jobs(db, 4, receptor_id=rec)
+
+        # รันสองรอบด้วย config คนละรุ่น — เหมือนกันทั้งสองเครื่อง
+        for round_no, extra in enumerate(({}, {"เพิ่มทีหลัง": 1})):
+            cfg2 = _copy.deepcopy(base_config)
+            cfg2.update(extra)
+            db.config = cfg2
+            run_id = db.start_run(command="dock รอบ {}".format(round_no))
+            for jid in job_ids[round_no * 2:(round_no + 1) * 2]:
+                db.complete_job(job_id=jid, run_id=run_id, affinity=-8.0 - jid,
+                                wall_seconds=1.0, cpu_seconds=1.0,
+                                vina_version="1.2.7")
+        db.close()
+        paths.append(str(tmp_path / name))
+
+    report = merge_databases(paths, out=str(tmp_path / "merged.sqlite"))
+    assert report.config_mismatch == [], report.config_mismatch
+    assert report.is_consistent, "ต้องรวมได้"
+    assert report.written_to, "ต้องเขียนไฟล์ผลลัพธ์จริง"
