@@ -377,3 +377,30 @@ def test_thai_output_can_be_redirected_to_a_file(tmp_path):
 
     assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
     assert "ขั้นตอน" in target.read_text(encoding="utf-8")
+
+
+def test_save_results_script_keeps_the_figures():
+    """
+    🔴 สคริปต์บันทึกผลต้องเก็บโฟลเดอร์ figures ด้วย
+
+    เคสจริง: รัน `figures --all` ได้รูปครบ 9 รูปรวม fig_evaluation ที่เพิ่ง
+    วัดได้ครั้งแรก แล้วรัน save-results.bat ซึ่งรายงานว่า "เรียบร้อย"
+    แต่รูปไม่ได้ขึ้น GitHub เลยสักรูป เพราะสคริปต์ git add เฉพาะ
+    db/, data/processed, VERSION, README.md และ docs
+
+    รูปคือผลการทดลองเหมือนกัน และเป็นของที่จะเอาไปทำโปสเตอร์โดยตรง
+    การที่มันมีอยู่แค่ในเครื่องเดียวคือความเสี่ยงแบบเดียวกับที่สคริปต์นี้
+    ถูกเขียนขึ้นมาเพื่อป้องกันตั้งแต่แรก
+    """
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "save-results.bat"
+    text = script.read_text(encoding="utf-8")
+
+    adds = [ln.strip() for ln in text.splitlines()
+            if ln.strip().startswith("git add") or " git add " in ln]
+    joined = "\n".join(adds)
+
+    assert "figures" in joined, "ต้อง git add figures ด้วย\n" + joined
+    assert "db/ysc.sqlite" in joined, "ต้องยังเก็บฐานข้อมูลอยู่"
+    assert "data/processed" in joined, "ต้องยังเก็บไฟล์ผลลัพธ์อยู่"

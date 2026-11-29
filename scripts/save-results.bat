@@ -9,6 +9,11 @@ REM  ผลการทดลองทั้งหมดอยู่ใน db\ys
 REM  ไม่ได้ส่งขึ้นไป (ต้องสั่ง git add เอง) ผลคือการคำนวณหลายร้อย CPU-hours
 REM  อาจไม่มีสำเนาอยู่ที่ไหนเลยนอกจากเครื่องเดียว
 REM
+REM  เก็บอะไรบ้าง: ฐานข้อมูล, data\processed, figures (รูป + dashboard),
+REM  VERSION, README.md และ docs
+REM  🔴 figures ถูกลืมไว้ตอนแรก ทำให้รูปที่ใช้ทำโปสเตอร์ไม่ขึ้น GitHub
+REM     ทั้งที่เป็นผลการทดลองเหมือนกัน
+REM
 REM  วิธีใช้ (รันจากโฟลเดอร์ repo)
 REM    scripts\save-results.bat
 REM    scripts\save-results.bat "ข้อความอธิบายเพิ่มเติม"
@@ -59,6 +64,9 @@ REM -f เพราะ .gitignore กันไฟล์ฐานข้อมู�
 REM การต้องพิมพ์ -f ทำให้การบันทึกผลเป็นการจงใจเสมอ ไม่ใช่เผลอ
 git add -f db/ysc.sqlite
 if exist "data\processed" git add data/processed
+REM รูปกับ dashboard ก็เป็นผลการทดลอง ไม่ใช่ไฟล์ชั่วคราว
+REM ถ้าไม่เก็บ รูปที่ใช้ทำโปสเตอร์จะมีอยู่แค่ในเครื่องเดียว
+if exist "figures" git add figures
 git add VERSION README.md docs
 
 git diff --cached --quiet
