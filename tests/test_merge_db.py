@@ -475,3 +475,60 @@ def test_mixed_import_and_real_docking(tmp_path, base_config):
     report = merge_databases([a, b], out=None)
     assert report.overlap == {}
     assert report.shared_baseline == 6
+
+
+# ===========================================================================
+# ข้อความผิดพลาดตอนหาไฟล์ไม่เจอ
+# ===========================================================================
+
+def test_missing_input_file_says_the_path_not_a_sqlite_error(tmp_path):
+    """
+    🔴 ไฟล์ไม่มีอยู่ ต้องบอกว่าไฟล์ไหน ไม่ใช่ 'unable to open database file'
+
+    เคสจริง: ผู้ใช้ดาวน์โหลดไฟล์จากเพื่อน Windows ตั้งชื่อให้เป็น
+    'from_friend (2).sqlite' เพราะมีไฟล์ชื่อเดิมอยู่แล้ว พอพิมพ์คำสั่งโดยไม่ใส่
+    เครื่องหมายคำพูด เทอร์มินัลตัดที่ช่องว่างเป็นสอง argument
+    โปรแกรมจึงไปเปิด 'db/from_friend' ซึ่งไม่มีอยู่
+
+    สิ่งที่ได้คือ sqlite3.OperationalError: unable to open database file
+    พร้อม traceback เก้าบรรทัด ซึ่งไม่ได้บอกเลยว่าไฟล์ไหนหาไม่เจอ
+    ผู้ใช้จึงไม่มีทางเดาได้ว่าปัญหาคือชื่อไฟล์มีช่องว่าง
+    """
+    from src.errors import SetupError
+    from src.merge_db import open_readonly
+
+    missing = tmp_path / "from_friend"
+    with pytest.raises(SetupError) as exc:
+        open_readonly(missing)
+
+    msg = str(exc.value)
+    assert "from_friend" in msg, "ต้องบอกว่าไฟล์ไหนที่หาไม่เจอ"
+    assert "unable to open database file" not in msg
+
+
+def test_hint_about_spaces_when_a_similar_file_exists(tmp_path):
+    """
+    ถ้ามีไฟล์ที่ชื่อขึ้นต้นเหมือนกันอยู่ในโฟลเดอร์ ให้ชี้เป้าไปเลย
+
+    เป็นเบาะแสที่ชัดที่สุดว่าผู้ใช้เจอปัญหาชื่อไฟล์มีช่องว่าง
+    การให้ชื่อไฟล์จริงที่มีอยู่ ทำให้แก้ได้ทันทีโดยไม่ต้องเดา
+    """
+    from src.errors import SetupError
+    from src.merge_db import open_readonly
+
+    (tmp_path / "from_friend (2).sqlite").write_bytes(b"")
+    with pytest.raises(SetupError) as exc:
+        open_readonly(tmp_path / "from_friend")
+
+    assert "from_friend (2).sqlite" in str(exc.value), \
+        "ต้องบอกชื่อไฟล์ที่มีอยู่จริง เพื่อให้เห็นว่าชื่อต่างกันตรงไหน"
+
+
+def test_a_directory_is_not_mistaken_for_a_missing_file(tmp_path):
+    """ชี้ไปที่โฟลเดอร์ต้องบอกว่าเป็นโฟลเดอร์ ไม่ใช่บอกว่าไม่มีไฟล์"""
+    from src.errors import SetupError
+    from src.merge_db import open_readonly
+
+    with pytest.raises(SetupError) as exc:
+        open_readonly(tmp_path)
+    assert "โฟลเดอร์" in str(exc.value)

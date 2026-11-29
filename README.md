@@ -117,7 +117,7 @@ python -m src.cli doctor
 python -m pytest -q
 ```
 
-ผลลัพธ์ที่ถูกต้องคือ `690 passed`
+ผลลัพธ์ที่ถูกต้องคือ `693 passed`
 
 ---
 

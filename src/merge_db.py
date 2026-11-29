@@ -54,6 +54,8 @@ from pathlib import Path
 from typing import Any, Sequence
 from urllib.request import pathname2url
 
+from .errors import SetupError
+
 
 @dataclass
 class ScoreConflict:
@@ -160,10 +162,71 @@ def open_readonly(path: str | Path) -> sqlite3.Connection:
     แล้วพลาด จะไม่มีอะไรให้กลับไปตั้งต้นใหม่ได้เลย การบังคับ mode=ro
     ทำให้ความผิดพลาดแบบนั้นเป็นไปไม่ได้ ไม่ใช่แค่ "ตั้งใจจะไม่ทำ"
     """
-    uri = "file:{}?mode=ro".format(pathname2url(str(Path(path).resolve())))
-    con = sqlite3.connect(uri, uri=True)
+    p = Path(path)
+
+    if p.is_dir():
+        raise SetupError(
+            "{} เป็นโฟลเดอร์ ไม่ใช่ไฟล์ฐานข้อมูล\n"
+            "ระบุไฟล์ .sqlite ที่อยู่ข้างในแทน".format(p))
+
+    if not p.exists():
+        raise SetupError(_missing_file_message(p))
+
+    uri = "file:{}?mode=ro".format(pathname2url(str(p.resolve())))
+    try:
+        con = sqlite3.connect(uri, uri=True)
+    except sqlite3.OperationalError as exc:        # pragma: no cover - ระบบไฟล์
+        raise SetupError("เปิด {} ไม่ได้: {}".format(p, exc)) from exc
     con.row_factory = sqlite3.Row
     return con
+
+
+def _missing_file_message(p: Path) -> str:
+    """
+    ข้อความตอนหาไฟล์ไม่เจอ — ต้องชี้เป้าให้ได้ว่าพิมพ์ชื่อผิดตรงไหน
+
+    สาเหตุที่พบบ่อยที่สุดคือชื่อไฟล์มีช่องว่าง เช่น Windows ตั้งชื่อ
+    'from_friend (2).sqlite' ให้อัตโนมัติเมื่อดาวน์โหลดซ้ำ พอพิมพ์คำสั่ง
+    โดยไม่ใส่เครื่องหมายคำพูด เทอร์มินัลตัดที่ช่องว่างเป็นสอง argument
+    โปรแกรมจึงได้ path ที่ขาดไปครึ่งหนึ่ง
+
+    ถ้าในโฟลเดอร์มีไฟล์ที่ขึ้นต้นเหมือนกัน แสดงชื่อจริงให้ดูไปเลย
+    จะเห็นทันทีว่าต่างกันตรงไหน
+    """
+    lines = ["ไม่พบไฟล์ฐานข้อมูล: {}".format(p)]
+
+    folder = p.parent if str(p.parent) else Path(".")
+    near: list[str] = []
+    try:
+        if folder.is_dir():
+            stem = p.name.lower()
+            near = sorted(
+                f.name for f in folder.iterdir()
+                if f.is_file() and f.name.lower().startswith(stem) and f.name != p.name)
+    except OSError:                                # pragma: no cover - ระบบไฟล์
+        near = []
+
+    if near:
+        lines += [
+            "",
+            "ในโฟลเดอร์มีไฟล์ชื่อคล้ายกันอยู่:",
+        ]
+        lines += ["    {}".format(n) for n in near[:5]]
+        lines += [
+            "",
+            "ชื่อที่มีช่องว่างต้องครอบด้วยเครื่องหมายคำพูด",
+            '    --inputs "{}"'.format(folder / near[0]),
+            "",
+            "หรือเปลี่ยนชื่อให้ไม่มีช่องว่างจะใช้ง่ายกว่า",
+            '    ren "{}" {}'.format(folder / near[0], p.name + ".sqlite"),
+        ]
+    else:
+        lines += [
+            "",
+            "ตรวจว่าพิมพ์ path ถูกไหม — ดูไฟล์ที่มีอยู่จริงด้วย",
+            "    dir {}".format(folder),
+        ]
+    return "\n".join(lines)
 
 
 def read_queue(con: sqlite3.Connection) -> dict[int, str]:
