@@ -353,7 +353,38 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
     raise ValueError("ไม่รู้จักขั้นตอน: {}".format(command))
 
 
+def force_utf8_output() -> None:
+    """
+    บังคับให้ stdout/stderr เป็น UTF-8 เสมอ
+
+    ทำไมต้องบังคับ
+    ------------------------------------------------------------------
+    บน Windows เมื่อผลลัพธ์ไม่ได้ออกหน้าจอโดยตรง — เช่น `| more`,
+    `> ไฟล์.txt` หรือส่งต่อให้โปรแกรมอื่น — Python จะเลิกใช้ UTF-8
+    แล้วกลับไปใช้ encoding ของเครื่อง (มักเป็น cp1252) ซึ่งเขียนอักษรไทย
+    ไม่ได้เลย โปรแกรมจึงพังด้วย UnicodeEncodeError ทั้งที่ยังไม่ได้ทำอะไรผิด
+
+        UnicodeEncodeError: 'charmap' codec can't encode characters
+
+    ข้อความทุกบรรทัดของโปรแกรมนี้เป็นภาษาไทย ถ้าปล่อยไว้เท่ากับ
+    ใช้ redirect ไม่ได้เลย ซึ่งเป็นวิธีที่ผู้ใช้ต้องใช้เวลาจะเก็บผล
+    ไว้ส่งให้คนอื่นดู หรือแนบไปในรายงาน
+
+    errors="replace" เป็นตาข่ายรองชั้นสุดท้าย เผื่อเจอปลายทางที่แปลก
+    จริง ๆ — ยอมให้ตัวอักษรบางตัวเพี้ยน ดีกว่าทั้งคำสั่งพังทั้งอัน
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue                      # ถูกแทนที่ด้วย StringIO ในเทสต์
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError):     # pragma: no cover - ปลายทางแปลก
+            pass
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    force_utf8_output()
     args = list(sys.argv[1:] if argv is None else argv)
     known = {name for name, _m, _d in STEPS}
 

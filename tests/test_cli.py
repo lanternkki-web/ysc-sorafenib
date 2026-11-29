@@ -316,3 +316,64 @@ def test_doctor_still_reports_config_hash_when_healthy(capsys):
     out = capsys.readouterr().out
     assert "config hash" in out
     assert "ผิด environment" not in out
+
+
+# ===========================================================================
+# ผลลัพธ์ภาษาไทยต้องไม่พังเมื่อส่งผ่าน pipe หรือเขียนลงไฟล์
+# ===========================================================================
+
+def test_thai_output_survives_a_non_utf8_console(tmp_path):
+    """
+    🔴 ส่งผลผ่าน pipe บน Windows แล้วต้องไม่พัง
+
+    เคสจริง: ผู้ใช้รัน `python -m src.cli status | more` บน Windows
+    พอ stdout ไม่ใช่หน้าจอ Python จะเลิกใช้ UTF-8 แล้วกลับไปใช้ encoding
+    ของเครื่อง (cp1252 ในเครื่องภาษาไทย/อังกฤษ) ซึ่งเขียนอักษรไทยไม่ได้
+
+        UnicodeEncodeError: 'charmap' codec can't encode characters
+        in position 0-10: character maps to <undefined>
+
+    ได้ traceback หกบรรทัดแทนผลลัพธ์ และกระทบทุกการใช้งานที่ไม่ใช่หน้าจอตรง ๆ
+    ทั้ง `| more`, `> ไฟล์.txt` และการส่งต่อให้โปรแกรมอื่น
+    ซึ่งเป็นวิธีที่ผู้ใช้ต้องใช้เวลาจะเก็บผลไว้ส่งให้คนอื่นดู
+
+    ทั้งโปรแกรมพูดภาษาไทย การปล่อยให้พังแบบนี้เท่ากับใช้ redirect ไม่ได้เลย
+    """
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parent.parent
+    env = dict(os.environ, PYTHONIOENCODING="cp1252")
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "src.cli"],
+        capture_output=True, cwd=str(repo), env=env, timeout=120)
+
+    err = proc.stderr.decode("utf-8", errors="replace")
+    assert "UnicodeEncodeError" not in err, err[-800:]
+    assert proc.returncode == 0
+
+    out = proc.stdout.decode("utf-8", errors="replace")
+    assert "ขั้นตอน" in out, "ข้อความไทยต้องออกมาครบ ไม่ใช่กลายเป็น ?"
+
+
+def test_thai_output_can_be_redirected_to_a_file(tmp_path):
+    """เขียนผลลงไฟล์แล้วต้องอ่านกลับมาเป็นภาษาไทยได้ ไม่ใช่ ?????"""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parent.parent
+    env = dict(os.environ, PYTHONIOENCODING="cp1252")
+    target = tmp_path / "out.txt"
+
+    with open(target, "wb") as fh:
+        proc = subprocess.run(
+            [sys.executable, "-m", "src.cli"],
+            stdout=fh, stderr=subprocess.PIPE, cwd=str(repo), env=env, timeout=120)
+
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    assert "ขั้นตอน" in target.read_text(encoding="utf-8")
