@@ -23,6 +23,7 @@ from src.figures import (
     render,
     setup_style,
     write_caption_file,
+    assert_renderable,
 )
 
 CONFIG = load_config("config/config.yaml")
@@ -306,9 +307,19 @@ def test_every_figure_has_a_thai_caption():
         assert any(ord(c) > 3000 for c in caption), name
 
 
-def test_there_are_nine_figures():
-    """สเปกกำหนดไว้ 9 รูป — เทสต์นี้จะแดงถ้ามีคนเพิ่มหรือลบโดยไม่ตั้งใจ"""
-    assert len(FIGURES) == 9, sorted(FIGURES)
+def test_the_figure_inventory_is_exactly_what_the_plan_asks_for():
+    """
+    รายชื่อรูปทั้งหมด — เทสต์นี้จะแดงถ้ามีคนเพิ่มหรือลบโดยไม่ตั้งใจ
+
+    9 รูปแรกมาจากสเปกเดิม อีก 2 รูปมาจากแผนปรับงาน 30 พ.ย. 2569
+      rspi_alpha    กราฟ rho(alpha) — หลักฐานว่าเลือกสูตรจากข้อมูล
+      ml_benchmark  เทียบโมเดลสี่ตัว ตามที่อาจารย์ขอให้เพิ่ม XGBoost
+    """
+    assert sorted(FIGURES) == sorted([
+        "funnel", "properties", "scores", "pareto", "active_learning",
+        "baselines", "evaluation", "mmp", "benchmark",
+        "rspi_alpha", "ml_benchmark",
+    ]), sorted(FIGURES)
 
 
 # ===========================================================================
@@ -330,3 +341,118 @@ def test_cli_requires_all_or_only():
     from src.figures import main
     with pytest.raises(SystemExit):
         main([])
+
+
+# ===========================================================================
+# รูปที่แผนปรับงาน 30 พ.ย. 2569 กำหนดให้มี
+# ===========================================================================
+
+def test_rspi_alpha_figure_exists():
+    """
+    กราฟ rho(alpha) — แผนปรับงานระบุว่า "เอาขึ้นสไลด์ นี่คือหลักฐาน
+    ว่าเลือกสูตรจากข้อมูล ไม่ใช่เลือกเพราะคิดเอง"
+    """
+    assert "rspi_alpha" in FIGURES, "ต้องมีรูป rspi_alpha"
+
+
+def test_ml_benchmark_figure_exists():
+    """
+    กราฟเทียบโมเดล — แผนปรับงานกำหนดสไลด์ 10-11 ว่าต้องมีตาราง benchmark
+    """
+    assert "ml_benchmark" in FIGURES, "ต้องมีรูป ml_benchmark"
+
+
+def test_rspi_alpha_figure_is_drawn_from_real_output(tmp_path):
+    """วาดจากไฟล์ rspi_alpha.json ที่คำสั่งผลิตจริง ไม่ใช่ตัวเลขฮาร์ดโค้ด"""
+    import json
+
+    (tmp_path / "rspi_alpha.json").write_text(json.dumps({
+        "points": [
+            {"alpha": 0.50, "value": 0.196, "lo": -0.101, "hi": 0.463, "n": 43},
+            {"alpha": 0.60, "value": 0.106, "lo": -0.178, "hi": 0.377, "n": 43},
+            {"alpha": 0.70, "value": 0.042, "lo": -0.253, "hi": 0.293, "n": 43},
+        ],
+        "n_tie_pairs": 96481, "n_candidates": 3323,
+        "n_excluded": 7, "n_top_checked": 20,
+        "recommend_new_alpha": False,
+    }, ensure_ascii=False), encoding="utf-8")
+
+    out = tmp_path / "out"
+    r = render("rspi_alpha", ctx_for(tmp_path), out, ["png"])
+    assert r.ok, r.skipped_reason
+    assert (out / "fig_rspi_alpha.png").stat().st_size > 10_000
+
+
+def test_rspi_alpha_figure_skips_when_the_command_has_not_run(tmp_path):
+    """ยังไม่ได้รัน rspi-alpha ต้องข้ามรูปนี้ ไม่ใช่วาดรูปเปล่า"""
+    r = render("rspi_alpha", ctx_for(tmp_path), tmp_path / "out", ["png"])
+    assert not r.ok and r.skipped_reason
+
+
+def test_glyph_guard_still_catches_after_the_figure_was_already_drawn():
+    """
+    🔴 ตัวกันอักษรต้องจับได้แม้รูปถูกวาดไปแล้วรอบหนึ่ง
+
+    เคสจริง 1 ธ.ค. 2569: ฟังก์ชันวาดรูปที่เรียก fig.tight_layout() ทำให้
+    matplotlib วาดรูปไปแล้วหนึ่งครั้ง matplotlib เตือนเรื่องอักษรที่วาดไม่ได้
+    เพียงครั้งเดียวต่อ glyph ต่อโปรเซส พอ assert_renderable มาวาดซ้ำ
+    จึงไม่มี warning ให้จับ ตัวกันเลยเงียบ
+
+    ผลคืออักษรไทยหลุดไปเป็นกล่องสี่เหลี่ยมบนรูป โดยที่คำสั่งขึ้นว่าสำเร็จ
+    ซึ่งเป็นสิ่งที่ตัวกันนี้ถูกเขียนขึ้นมาเพื่อป้องกันตั้งแต่แรก
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots()
+    ax.set_xlabel("ภาษาไทยที่ฟอนต์วาดไม่ได้")
+    fig.canvas.draw()                      # วาดไปแล้วหนึ่งครั้ง เหมือน tight_layout
+    try:
+        with pytest.raises(MissingData):
+            assert_renderable(fig)
+    finally:
+        plt.close(fig)
+
+
+def test_glyph_guard_lets_plain_ascii_through():
+    """ข้อความอังกฤษล้วนต้องผ่านเสมอ ไม่ใช่ล้มทุกอย่าง"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots()
+    ax.set_xlabel("Spearman rho")
+    ax.set_title("model comparison")
+    fig.canvas.draw()
+    try:
+        assert_renderable(fig)
+    finally:
+        plt.close(fig)
+
+
+def test_new_figures_keep_their_text_in_ascii(tmp_path):
+    """
+    รูปที่เพิ่มใหม่ต้องใช้ข้อความอังกฤษเหมือนรูปอื่น ๆ
+
+    ธรรมเนียมของโปรเจกต์คือข้อความในรูปเป็นอังกฤษ ส่วนคำอธิบายภาษาไทย
+    อยู่ใน figures/คำอธิบายรูป.md เพราะฟอนต์ที่ matplotlib ใช้ไม่มีอักษรไทย
+    """
+    import json
+
+    (tmp_path / "rspi_alpha.json").write_text(json.dumps({
+        "points": [{"alpha": 0.5, "value": 0.196, "lo": -0.101, "hi": 0.463, "n": 43},
+                   {"alpha": 0.7, "value": 0.042, "lo": -0.253, "hi": 0.293, "n": 43}],
+    }), encoding="utf-8")
+    (tmp_path / "ml_benchmark.json").write_text(json.dumps({
+        "results": [
+            {"name": "ridge", "metrics": {"spearman": {"value": 0.679, "lo": 0.661, "hi": 0.697}}},
+            {"name": "xgboost", "metrics": {"spearman": {"value": 0.759, "lo": 0.744, "hi": 0.774}}},
+        ],
+        "paired_spearman_delta": [
+            {"best": "xgboost", "other": "ridge", "value": 0.079, "lo": 0.066, "hi": 0.094}],
+    }), encoding="utf-8")
+
+    for name in ("rspi_alpha", "ml_benchmark"):
+        r = render(name, ctx_for(tmp_path), tmp_path / "out", ["png"])
+        assert r.ok, "{} ล้ม: {}".format(name, r.skipped_reason)

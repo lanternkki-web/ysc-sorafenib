@@ -157,18 +157,56 @@ def assert_renderable(fig) -> None:
     matplotlib แค่เตือนแล้ววาดกล่องสี่เหลี่ยมแทน ซึ่งผ่านไปจนถึงโปสเตอร์ได้
     เทสต์นี้ทำให้ความผิดพลาดนั้นกลายเป็นข้อผิดพลาดที่มองข้ามไม่ได้
     """
-    import warnings
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        fig.canvas.draw()
-    missing = [str(w.message) for w in caught
-               if "missing from font" in str(w.message)]
-    if missing:
+    bad = sorted(unrenderable_characters(fig))
+    if bad:
         raise MissingData(
-            "รูปนี้มีอักขระที่ฟอนต์วาดไม่ได้ ({} แบบ) — "
-            "ถ้าปล่อยไว้จะกลายเป็นกล่องสี่เหลี่ยมบนโปสเตอร์\n  {}"
-            .format(len(missing), missing[0][:120]))
+            "รูปนี้มีอักขระที่ฟอนต์วาดไม่ได้ {} ตัว — "
+            "ถ้าปล่อยไว้จะกลายเป็นกล่องสี่เหลี่ยมบนโปสเตอร์\n"
+            "  อักขระ: {}\n"
+            "  ข้อความในรูปต้องเป็นอังกฤษ ส่วนคำอธิบายภาษาไทย"
+            "อยู่ใน figures/คำอธิบายรูป.md"
+            .format(len(bad), "".join(bad[:20])))
+
+
+def unrenderable_characters(fig) -> set[str]:
+    """
+    อักขระในรูปที่ฟอนต์ปัจจุบันไม่มี glyph ให้
+
+    🔴 ตรวจจากฟอนต์โดยตรง ไม่ใช่รอ warning ของ matplotlib
+    ------------------------------------------------------------------
+    matplotlib เตือนเรื่อง glyph ที่หายไปเพียงครั้งเดียวต่อ glyph ต่อโปรเซส
+    ฟังก์ชันวาดรูปที่เรียก tight_layout() ทำให้รูปถูกวาดไปแล้วหนึ่งครั้ง
+    พอมาวาดซ้ำเพื่อตรวจ จึงไม่มี warning ให้จับ ตัวกันเลยเงียบ
+
+    เคสจริง 1 ธ.ค. 2569: อักษรไทยหลุดไปเป็นกล่องสี่เหลี่ยมบนรูปสองรูป
+    ทั้งที่คำสั่งขึ้นว่าสำเร็จ ซึ่งเป็นสิ่งที่ตัวกันนี้ถูกเขียนมาเพื่อป้องกัน
+
+    การถามฟอนต์ตรง ๆ ให้คำตอบเดิมเสมอ ไม่ขึ้นกับว่าเคยวาดมาก่อนหรือยัง
+    """
+    from matplotlib import font_manager
+    from matplotlib.font_manager import FontProperties
+    from matplotlib.ft2font import FT2Font
+
+    chars: set[str] = set()
+    for art in fig.findobj(match=lambda o: hasattr(o, "get_text")):
+        text = art.get_text() or ""
+        for ch in text:
+            if ord(ch) > 127:
+                chars.add(ch)
+    if not chars:
+        return set()
+
+    fonts = []
+    for family in FontProperties().get_family():
+        try:
+            fonts.append(FT2Font(font_manager.findfont(FontProperties(family=family))))
+        except Exception:                          # pragma: no cover - ฟอนต์ผิดปกติ
+            continue
+    if not fonts:                                  # pragma: no cover - ไม่มีฟอนต์เลย
+        return chars
+
+    return {ch for ch in chars
+            if not any(f.get_char_index(ord(ch)) for f in fonts)}
 
 
 # ===========================================================================
@@ -565,6 +603,108 @@ def fig_benchmark(ctx: Mapping[str, Path]):
 # ===========================================================================
 
 # ชื่อ -> (ฟังก์ชัน, คำอธิบายสั้นสำหรับ caption)
+def fig_rspi_alpha(ctx: Mapping[str, Path]):
+    """
+    rho(alpha) — หลักฐานว่าเลือกสูตร RSPI จากข้อมูล ไม่ใช่เลือกเพราะคิดเอง
+
+    อาจารย์ที่ปรึกษาชี้จุดอ่อนของสูตรเดิมไว้ รูปนี้ตอบว่าเราลองถ่วงน้ำหนัก
+    หลายค่าแล้ว และข้อมูลบอกว่าค่าไหนดีที่สุด
+    """
+    import matplotlib.pyplot as plt
+
+    data = read_json(ctx["processed"] / "rspi_alpha.json")
+    pts = data.get("points") or []
+    if not pts:
+        raise MissingData(
+            "rspi_alpha.json ไม่มีผลการกวาดค่า alpha — รัน rspi-alpha ก่อน")
+
+    a = [float(p["alpha"]) for p in pts]
+    v = [float(p["value"]) for p in pts]
+    lo = [float(p["lo"]) for p in pts]
+    hi = [float(p["hi"]) for p in pts]
+
+    fig, ax = plt.subplots(figsize=(7.2, 4.4))
+    ax.fill_between(a, lo, hi, alpha=0.18, color="#1b6ca8",
+                    label="95% CI")
+    ax.plot(a, v, "-o", color="#1b6ca8", lw=2, ms=6, label="Spearman rho")
+    ax.axhline(0.0, color="#c0392b", lw=1.2, ls=":", label="no correlation")
+
+    best = max(range(len(v)), key=lambda i: v[i])
+    ax.plot([a[best]], [v[best]], "o", ms=12, mfc="none", mec="#16a085", mew=2.2)
+    ax.annotate("best alpha = {:.2f}".format(a[best]),
+                xy=(a[best], v[best]), xytext=(6, 12), textcoords="offset points",
+                fontsize=9, color="#16a085")
+
+    ax.axvline(0.5, color="#7f8c8d", lw=1, ls="--")
+    ax.annotate("pre-registered formula", xy=(0.5, min(lo)), xytext=(4, 4),
+                textcoords="offset points", fontsize=8.5, color="#7f8c8d")
+
+    n = pts[0].get("n", 0)
+    ax.set_xlabel("alpha  (weight on C-RAF percentile)")
+    ax.set_ylabel("Spearman rho vs measured delta pIC50")
+    ax.set_title("RSPI(alpha) = alpha x %C-RAF - (1 - alpha) x %VEGFR2   (n = {})"
+                 .format(n), fontsize=11)
+    ax.legend(fontsize=8.5, loc="upper right")
+    ax.grid(alpha=0.25)
+    fig.tight_layout()
+    return fig
+
+
+def fig_ml_benchmark(ctx: Mapping[str, Path]):
+    """
+    เทียบโมเดลเรียนรู้ของเครื่อง — ผลต่างแบบจับคู่เทียบกับโมเดลที่ดีที่สุด
+
+    ใช้ผลต่างไม่ใช่ค่าดิบ เพราะช่วงความเชื่อมั่นของผลต่างแคบกว่ามาก
+    และตอบคำถามตรง ๆ ว่าโมเดลไหนดีกว่าอย่างมีนัยสำคัญ
+    """
+    import matplotlib.pyplot as plt
+
+    data = read_json(ctx["processed"] / "ml_benchmark.json")
+    results = data.get("results") or []
+    pairs = data.get("paired_spearman_delta") or []
+    if not results:
+        raise MissingData(
+            "ml_benchmark.json ไม่มีผล — รัน ml-benchmark ก่อน")
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.3))
+
+    names = [r["name"] for r in results]
+    rho = [r["metrics"]["spearman"]["value"] for r in results]
+    err = [[r["metrics"]["spearman"]["value"] - r["metrics"]["spearman"]["lo"]
+            for r in results],
+           [r["metrics"]["spearman"]["hi"] - r["metrics"]["spearman"]["value"]
+            for r in results]]
+    colors = ["#1b6ca8" if n == names[int(max(range(len(rho)), key=lambda i: rho[i]))]
+              else "#95a5a6" for n in names]
+    ax1.barh(names, rho, xerr=err, color=colors, height=0.58,
+             error_kw={"ecolor": "#34495e", "capsize": 3, "lw": 1.1})
+    ax1.set_xlabel("Spearman rho")
+    ax1.set_title("ranking ability", fontsize=11)
+    ax1.set_xlim(0.0, 1.0)
+    ax1.grid(axis="x", alpha=0.25)
+    ax1.invert_yaxis()
+
+    if pairs:
+        best = pairs[0]["best"]
+        lab = [p["other"] for p in pairs]
+        d = [p["value"] for p in pairs]
+        de = [[p["value"] - p["lo"] for p in pairs],
+              [p["hi"] - p["value"] for p in pairs]]
+        col = ["#16a085" if p["lo"] > 0 else "#e67e22" for p in pairs]
+        ax2.barh(lab, d, xerr=de, color=col, height=0.58,
+                 error_kw={"ecolor": "#34495e", "capsize": 3, "lw": 1.1})
+        ax2.axvline(0.0, color="#c0392b", lw=1.4, ls=":")
+        ax2.set_xlabel("Spearman difference vs {}".format(best))
+        ax2.set_title("green = error bar excludes zero (significantly better)", fontsize=11)
+        ax2.grid(axis="x", alpha=0.25)
+        ax2.invert_yaxis()
+    else:
+        ax2.axis("off")
+
+    fig.tight_layout()
+    return fig
+
+
 FIGURES: dict[str, tuple[Callable[..., Any], str]] = {
     "funnel": (fig_funnel, "ลำดับการคัดกรองไลบรารี"),
     "properties": (fig_properties, "พื้นที่ทางเคมีของไลบรารี"),
@@ -575,6 +715,8 @@ FIGURES: dict[str, tuple[Callable[..., Any], str]] = {
     "evaluation": (fig_evaluation, "ตัดสินด้วยฤทธิ์ที่วัดจริง"),
     "mmp": (fig_mmp, "ผลของการแทนที่หมู่"),
     "benchmark": (fig_benchmark, "ต้นทุนการคำนวณและการขนาน"),
+    "rspi_alpha": (fig_rspi_alpha, "เลือกค่าถ่วงน้ำหนักของ RSPI จากข้อมูลจริง"),
+    "ml_benchmark": (fig_ml_benchmark, "เทียบโมเดลเรียนรู้ของเครื่องสี่ตัว"),
 }
 
 
