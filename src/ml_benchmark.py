@@ -220,6 +220,51 @@ def metrics_with_ci(
     return out
 
 
+def paired_delta(
+    y_true: np.ndarray, pred_a: np.ndarray, pred_b: np.ndarray,
+    rounds: int = 1000, seed: int = 42,
+    statistic: Callable[[np.ndarray, np.ndarray], float] | None = None,
+) -> Interval:
+    """
+    ผลต่างของตัววัดระหว่างสองโมเดล พร้อมช่วงความเชื่อมั่น 95% แบบจับคู่
+
+    🔴 สุ่ม bootstrap ชุดเดียวกันให้ทั้งสองโมเดลเสมอ
+    ------------------------------------------------------------------
+    วิธี "ชนะถ้าค่าของ A สูงกว่าขอบบนของช่วง B" อ่อนไหวเกินไป เพราะช่วงของ
+    แต่ละโมเดลรวมความผันผวนของการสุ่มข้อมูลเข้าไปทั้งก้อน ทั้งที่สองโมเดล
+    ทำนายข้อมูล *ชุดเดียวกัน* ความผันผวนส่วนนั้นจึงหักล้างกันได้
+
+    เคสจริง 1 ธ.ค. 2569 — สองเครื่องที่ไลบรารีคนละเวอร์ชัน
+        เครื่อง A  xgboost rho 0.759  -> สรุปว่าชนะ ridge อย่างเดียว
+        เครื่อง B  xgboost rho 0.761  -> สรุปว่าชนะ ridge และ random_forest
+    ค่าต่างกัน 0.002 แต่ข้อสรุปคนละอย่าง เพราะเกณฑ์อยู่ตรงขอบพอดี
+
+    เป็นวิธีเดียวกับที่ข้อเสนอข้อ 7.2 กำหนดไว้สำหรับเทียบ CRR ระหว่างวิธี
+    คือหาช่วงความเชื่อมั่นของ *ผลต่าง* แล้วดูว่าคร่อมศูนย์หรือไม่
+    """
+    fn = statistic or _spearman
+    y = np.asarray(y_true, dtype=float)
+    a = np.asarray(pred_a, dtype=float)
+    b = np.asarray(pred_b, dtype=float)
+
+    point = fn(y, a) - fn(y, b)
+    n = len(y)
+    if n < 3:
+        return Interval(point, point, point)
+
+    rng = np.random.default_rng(seed)
+    vals = []
+    for _ in range(int(rounds)):
+        idx = rng.integers(0, n, size=n)          # ชุดเดียวกันทั้ง a และ b
+        d = fn(y[idx], a[idx]) - fn(y[idx], b[idx])
+        if d == d:
+            vals.append(d)
+    if not vals:                                   # pragma: no cover - ข้อมูลผิดปกติ
+        return Interval(point, point, point)
+    lo, hi = np.percentile(vals, [2.5, 97.5])
+    return Interval(point, float(min(lo, point)), float(max(hi, point)))
+
+
 def top_k_overlap(y_true: np.ndarray, y_pred: np.ndarray, k: int) -> float:
     """
     สัดส่วนของ K อันดับแรกตามคะแนนจริง ที่อยู่ใน K อันดับแรกตามคะแนนทำนาย
@@ -346,6 +391,8 @@ class ModelResult:
     overlap: dict[int, float]
     fit_seconds: float
     n: int
+    # คำทำนายนอก fold ของทุกโมเลกุล — เก็บไว้เทียบโมเดลแบบจับคู่
+    oof: Any = None
 
 
 @dataclass
@@ -358,6 +405,24 @@ class BenchmarkReport:
     results: list[ModelResult] = None              # type: ignore[assignment]
     skipped: dict[str, str] = None                 # type: ignore[assignment]
     versions: dict[str, str] = None                # type: ignore[assignment]
+    y_true: Any = None
+    bootstrap_rounds: int = 1000
+    seed: int = 42
+
+    def paired_table(self) -> list[tuple[str, str, Interval]]:
+        """ผลต่าง Spearman ระหว่างโมเดลที่ดีที่สุดกับตัวอื่น ๆ แบบจับคู่"""
+        usable = [r for r in (self.results or []) if r.oof is not None]
+        if len(usable) < 2 or self.y_true is None:
+            return []
+        best = max(usable, key=lambda r: r.metrics["spearman"].value)
+        out = []
+        for r in usable:
+            if r.name == best.name:
+                continue
+            out.append((best.name, r.name,
+                        paired_delta(self.y_true, best.oof, r.oof,
+                                     self.bootstrap_rounds, self.seed)))
+        return out
 
     def summary(self) -> str:
         L = ["เทียบโมเดลเรียนรู้ของเครื่อง — ข้อมูลและการแบ่งชุดเดียวกันทุกโมเดล", ""]
@@ -385,20 +450,30 @@ class BenchmarkReport:
                 "".join("{:>12.0%}".format(r.overlap.get(k, float("nan")))
                         for k in (self.k_values or []))))
 
-        if self.results:
-            best = max(self.results, key=lambda r: r.metrics["spearman"].value)
-            others = [r for r in self.results if r.name != best.name]
-            beaten = [r.name for r in others
-                      if best.metrics["spearman"].value > r.metrics["spearman"].hi]
-            L += ["", "-" * 86, ""]
-            L.append("  Spearman สูงสุด: {} ({:.3f})".format(
-                best.name, best.metrics["spearman"].value))
+        pairs = self.paired_table()
+        if pairs:
+            best = pairs[0][0]
+            L += ["", "-" * 86, "",
+                  "  ผลต่าง Spearman เทียบกับ {} — bootstrap แบบจับคู่ สุ่มชุดเดียวกัน".format(best),
+                  ""]
+            L.append("  {:<22}{:>28}{:>14}".format("เทียบกับ", "ผลต่าง [95% CI]", "สรุป"))
+            L.append("")
+            beaten = []
+            for _b, other, d in pairs:
+                wins = d.lo > 0
+                if wins:
+                    beaten.append(other)
+                L.append("  {:<22}{:>28}{:>14}".format(
+                    other, d.fmt(), "ดีกว่า" if wins else "ไม่ต่าง"))
+
+            L += ["", "  Spearman สูงสุด: {}".format(best)]
             if beaten:
-                L.append("  ชนะออกนอกช่วงความเชื่อมั่นของ: {}".format(", ".join(beaten)))
-            else:
-                L += ["  🔴 ไม่ชนะโมเดลใดออกนอกช่วงความเชื่อมั่นเลย",
-                      "     ต้องรายงานว่าผลต่างระหว่างโมเดลอยู่ในช่วง noise",
-                      "     ห้ามสรุปว่าโมเดลใดดีกว่าเพียงเพราะเลขสวยกว่า"]
+                L.append("  ดีกว่าอย่างมีนัยสำคัญ (ช่วงไม่คร่อมศูนย์): {}".format(
+                    ", ".join(beaten)))
+            not_beaten = [o for _b, o, _d in pairs if o not in beaten]
+            if not_beaten:
+                L += ["  🔴 ยังไม่ต่างอย่างมีนัยสำคัญจาก: {}".format(", ".join(not_beaten)),
+                      "     ต้องรายงานว่าอยู่ในช่วง noise ห้ามสรุปว่าดีกว่าเพราะเลขสวยกว่า"]
 
         for name, why in (self.skipped or {}).items():
             L.append("  ข้าม {}: {}".format(name, why))
@@ -472,12 +547,13 @@ def run_benchmark(
             name=mname,
             metrics=metrics_with_ci(y, oof, rounds, seed),
             overlap={k: top_k_overlap(y, oof, k) for k in k_values},
-            fit_seconds=secs, n=len(y)))
+            fit_seconds=secs, n=len(y), oof=oof))
 
     return BenchmarkReport(
         receptor=name, n_molecules=len(y), n_splits=n_splits,
         n_features=int(X.shape[1]), k_values=k_values,
-        results=results, skipped=skipped, versions=library_versions())
+        results=results, skipped=skipped, versions=library_versions(),
+        y_true=y, bootstrap_rounds=rounds, seed=seed)
 
 
 # ===========================================================================
@@ -517,6 +593,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     for r in rep.results],
         "skipped": rep.skipped,
         "library_versions": rep.versions,
+        "paired_spearman_delta": [
+            {"best": b, "other": o, **asdict(d)} for b, o, d in rep.paired_table()],
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print("\nเขียนผลแล้ว -> {}".format(out))
     return 0
