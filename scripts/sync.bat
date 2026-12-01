@@ -44,14 +44,49 @@ if errorlevel 1 (
 
 echo.
 echo [2/3] ดึงโค้ดใหม่
-git pull --no-rebase
-if errorlevel 1 (
+git pull --no-rebase --no-edit
+if errorlevel 1 goto :conflict
+goto :check
+
+:conflict
+REM  conflict ที่ไฟล์ผลซึ่งคำสั่งเขียนทับใหม่ทุกครั้ง ให้แก้เองโดยเอาฝั่งที่ดึงมา
+REM  ผู้ใช้รันคำสั่งทีก็ได้ไฟล์ของตัวเองกลับมาอยู่แล้ว การให้มานั่งแก้ด้วยมือ
+REM  จึงไม่มีประโยชน์ และไม่มีทางรู้ว่าต้องเลือกฝั่งไหน
+REM
+REM  แต่ conflict ที่ซอร์สโค้ดเป็นคนละเรื่อง ต้องหยุดให้คนดูเสมอ
+echo.
+echo        เจอ conflict กำลังดูว่าอยู่ที่ไฟล์ไหน
+
+set "OTHER="
+for /f "delims=" %%F in ('git diff --name-only --diff-filter=U') do (
+    echo %%F | findstr /b /c:"data/processed/" /c:"figures/" /c:"db/" >nul
+    if errorlevel 1 (
+        set "OTHER=1"
+        echo        ไม่ใช่ไฟล์ผล: %%F
+    ) else (
+        git checkout --theirs -- "%%F"
+        git add -- "%%F"
+        echo        แก้ให้แล้ว (ไฟล์ผล): %%F
+    )
+)
+
+if defined OTHER (
     echo.
-    echo [หยุด] ดึงไม่สำเร็จ
-    echo        ถ้าขึ้นว่า CONFLICT ให้ส่งข้อความทั้งหมดมาถามก่อน
-    echo        อย่าเพิ่งแก้เอง เพราะไฟล์ฐานข้อมูลแก้ conflict มือไม่ได้
+    echo [หยุด] มี conflict ที่ไม่ใช่ไฟล์ผล ต้องให้คนดูก่อน
+    echo        ยกเลิกการรวมด้วย  git merge --abort
+    echo        แล้วส่งข้อความทั้งหมดนี้มาถาม อย่าเพิ่งแก้เอง
     goto :end
 )
+
+git commit -q --no-edit
+if errorlevel 1 (
+    echo.
+    echo [หยุด] ปิดการรวมไม่สำเร็จ ส่งข้อความทั้งหมดมาถาม
+    goto :end
+)
+echo        รวมเรียบร้อย ไฟล์ผลจะถูกเขียนทับเมื่อรันคำสั่งครั้งถัดไป
+
+:check
 
 echo.
 echo [3/3] ตรวจว่าโค้ดยังทำงานได้
