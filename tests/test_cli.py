@@ -404,3 +404,38 @@ def test_save_results_script_keeps_the_figures():
     assert "figures" in joined, "ต้อง git add figures ด้วย\n" + joined
     assert "db/ysc.sqlite" in joined, "ต้องยังเก็บฐานข้อมูลอยู่"
     assert "data/processed" in joined, "ต้องยังเก็บไฟล์ผลลัพธ์อยู่"
+
+
+def test_sync_script_commits_results_before_pulling():
+    """
+    🔴 สคริปต์ sync ต้อง commit ไฟล์ผลก่อน pull
+
+    เคสจริงที่เกิดซ้ำสองครั้ง: ไฟล์ผล (db/ysc.sqlite, data/processed/*.json)
+    ถูกเก็บใน git โดยตั้งใจ เพื่อให้มีสำเนาบน GitHub แต่ทุกครั้งที่รันคำสั่ง
+    ไฟล์เหล่านี้ถูกเขียนทับ แล้ว git pull จะถูกยกเลิก
+
+        error: Your local changes to the following files would be
+               overwritten by merge
+
+    ผู้ใช้จึงยังรันโค้ดเก่าอยู่โดยไม่รู้ตัว แล้วรายงานผลจากโค้ดเวอร์ชันเก่า
+    ซึ่งอันตรายกว่าการพังตรง ๆ เพราะไม่มีอะไรฟ้อง
+
+    การ commit ก่อน pull ปลอดภัยกว่าการลบทิ้งหรือ stash เพราะไม่มีอะไรหาย
+    """
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "sync.bat"
+    assert script.exists(), "ต้องมี scripts/sync.bat"
+    # ดูเฉพาะคำสั่งจริง ไม่เอาบรรทัดคอมเมนต์ (REM) ซึ่งพูดถึงคำสั่งเหล่านี้ด้วย
+    text = "\n".join(
+        ln for ln in script.read_text(encoding="utf-8").splitlines()
+        if not ln.strip().lower().startswith("rem"))
+
+    i_add = text.find("git add")
+    i_commit = text.find("git commit")
+    i_pull = text.find("git pull")
+    assert i_add != -1 and i_commit != -1 and i_pull != -1, "ต้องมีครบทั้งสามคำสั่ง"
+    assert i_add < i_commit < i_pull, "ต้อง add แล้ว commit ก่อน pull"
+
+    assert "git reset --hard" not in text, "ห้ามล้างงานของผู้ใช้ทิ้ง"
+    assert "git checkout --" not in text, "ห้ามทิ้งไฟล์ผลที่ยังไม่ได้เก็บ"
