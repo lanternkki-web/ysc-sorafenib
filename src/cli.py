@@ -55,6 +55,7 @@ STEPS: list[tuple[str, str, str]] = [
     ("rank",       "src.rank_results", "ตอนที่ 8 — จัดอันดับอนุพันธ์จากคะแนน docking จริง"),
     ("complexity", "src.rank",      "ตอนที่ 8 — วัดเวลา Pareto front สองเวอร์ชัน"),
     ("rspi-alpha", "src.rspi_alpha", "ตอนที่ 8 — RSPI ถ่วงน้ำหนัก + วัดจุดอ่อนของสูตรเดิม"),
+    ("novelty",    "src.novelty",   "ตอนที่ 9 — อนุพันธ์ที่ได้เป็นของใหม่จริงไหม เทียบ ChEMBL"),
     ("scaffold-baseline", "src.scaffold_baseline",
      "ตอนที่ 9 — วัดว่าการคุมโครงสร้างแกนมีผลจริงแค่ไหน"),
     ("sync",       "src.sync",      "ดึงโค้ดใหม่จาก GitHub โดยไม่ติดไฟล์ผลที่เพิ่งรัน"),
@@ -311,6 +312,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
 
     if command == "validation-set":
         from .validation_set import main as m
+        return m(list(rest))
+
+    if command == "novelty":
+        from .novelty import main as m
         return m(list(rest))
 
     if command == "scaffold-baseline":
