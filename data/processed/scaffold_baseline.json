@@ -1,0 +1,16 @@
+{
+  "constrained": {
+    "label": "คุมแกน",
+    "n": 3322,
+    "scaffold_kept": 3322,
+    "passed_filters": 3322
+  },
+  "unconstrained": {
+    "label": "ไม่คุมแกน",
+    "n": 3357,
+    "scaffold_kept": 2753,
+    "passed_filters": 2988
+  },
+  "retention_gap": 0.1799225498957402,
+  "scaffold_smarts": "c1ccccc1[NX3][CX3](=[OX1])[NX3]c1ccccc1"
+}
