@@ -88,6 +88,51 @@ def scaffold_retention(
 # การสร้างแบบไม่คุมแกน
 # ===========================================================================
 
+def _missing_db_message(db_path: Path) -> str:
+    """
+    ข้อความตอนหาฐานข้อมูลชิ้นส่วนไม่เจอ — ช่วยหาให้ด้วย
+
+    เคสจริง 1 ธ.ค. 2569: ไฟล์อยู่ที่ C:\\YSC-sorafenib\\crem_db\\... ซึ่งอยู่
+    นอกโฟลเดอร์โปรเจกต์หนึ่งชั้น ส่วน config ระบุ path แบบสัมพัทธ์
+    ผู้ใช้ต้องรันคำสั่งค้นหาเองสองรอบกว่าจะเจอ
+
+    🔴 ห้ามแนะนำให้แก้ config.yaml เพื่อเรื่องนี้
+    config hash คือค่าที่ใช้ยืนยันว่าสองเครื่องใช้พารามิเตอร์ชุดเดียวกัน
+    ไฟล์นี้อยู่นอก repo และอยู่คนละที่ในแต่ละเครื่อง จึงไม่ควรอยู่ใน
+    สิ่งที่ถูก hash ตั้งแต่แรก ทางที่ถูกคือส่ง path ทางบรรทัดคำสั่ง
+    """
+    lines = ["ไม่พบฐานข้อมูลชิ้นส่วนของ CReM: {}".format(db_path),
+             "ไฟล์นี้ใหญ่หลายร้อย MB จึงไม่ได้เก็บใน repo"]
+
+    name = db_path.name
+    found: list[Path] = []
+    base = db_path.parent.parent if db_path.parent.name else db_path.parent
+    for folder in (base, base.parent, Path.cwd().parent):
+        try:
+            if not folder.is_dir():
+                continue
+            for cand in (folder / name, folder / "crem_db" / name):
+                if cand.is_file() and cand not in found:
+                    found.append(cand)
+        except OSError:                                    # pragma: no cover
+            continue
+
+    if found:
+        lines += ["", "เจอไฟล์ชื่อเดียวกันที่นี่:"]
+        lines += ["    {}".format(f) for f in found[:5]]
+        lines += ["", "ใช้ไฟล์นั้นด้วยคำสั่ง",
+                  '    python -m src.cli scaffold-baseline --crem-db "{}"'.format(found[0]),
+                  "",
+                  "🔴 อย่าแก้ค่า crem_db ใน config.yaml เพราะ config hash จะเปลี่ยน",
+                  "   แล้วไม่ตรงกับอีกเครื่อง ซึ่งเป็นค่าที่ใช้ยืนยันว่าทั้งสองเครื่อง",
+                  "   ใช้พารามิเตอร์ชุดเดียวกัน"]
+    else:
+        lines += ["", "ค้นหาไฟล์ในเครื่องด้วย",
+                  "    dir /s /b C:\\*.db | findstr /i chembl",
+                  "แล้วส่ง path ที่เจอด้วย --crem-db"]
+    return "\n".join(lines)
+
+
 def generate_unconstrained(
     config: Mapping[str, Any],
     crem_db: str | Path | None = None,
@@ -110,10 +155,7 @@ def generate_unconstrained(
     gcfg = config["generation"]
     db_path = Path(crem_db if crem_db is not None else gcfg["crem_db"])
     if not db_path.exists():
-        raise SetupError(
-            "ไม่พบฐานข้อมูลชิ้นส่วนของ CReM: {}\n"
-            "ไฟล์นี้ใหญ่หลายร้อย MB จึงไม่ได้เก็บใน repo\n"
-            "ต้องรันคำสั่งนี้บนเครื่องที่มีไฟล์นั้นอยู่".format(db_path))
+        raise SetupError(_missing_db_message(db_path))
 
     parent = Chem.MolFromSmiles(config["chemistry"]["reference_ligand"]["smiles"])
     mutate = _mutate_mol()
@@ -240,6 +282,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     help="จำนวนโมเลกุลที่สร้างต่อฝั่ง (ไม่ระบุ = ตาม config)")
     ap.add_argument("--library", default="data/processed/library_filtered.csv",
                     help="ไลบรารีที่คุมแกนซึ่งมีอยู่แล้ว ไม่ต้องสร้างใหม่")
+    ap.add_argument("--crem-db", default=None,
+                    help="path ของฐานข้อมูลชิ้นส่วน CReM "
+                         "(ไฟล์นี้อยู่นอก repo และอยู่คนละที่ในแต่ละเครื่อง)")
     ap.add_argument("--out", default="data/processed/scaffold_baseline.json")
     args = ap.parse_args(argv)
 
@@ -258,7 +303,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         constrained = generate_with_crem(config, max_replacements=args.n)
 
     print("สร้างไลบรารีแบบไม่คุมแกน ...")
-    unconstrained = generate_unconstrained(config, max_replacements=args.n)
+    unconstrained = generate_unconstrained(
+        config, crem_db=args.crem_db, max_replacements=args.n)
 
     rep = compare_libraries(constrained, unconstrained, config)
 

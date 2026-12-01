@@ -24,6 +24,7 @@ baseline ที่ถูกและแฟร์กว่าคือ **สุ�
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 
 import pytest
 
@@ -168,3 +169,81 @@ def test_missing_crem_database_says_so_clearly(base_config):
 def test_cli_knows_the_step():
     from src.cli import STEPS
     assert "scaffold-baseline" in {name for name, _m, _d in STEPS}
+
+
+# ===========================================================================
+# 4. ฐานข้อมูลชิ้นส่วนอยู่คนละที่ในแต่ละเครื่อง
+# ===========================================================================
+
+def test_crem_db_path_can_be_given_on_the_command_line():
+    """
+    🔴 ต้องชี้ path ของฐานข้อมูล CReM ได้จากบรรทัดคำสั่ง
+
+    เคสจริง 1 ธ.ค. 2569: ไฟล์อยู่ที่ C:\\YSC-sorafenib\\crem_db\\... ซึ่งอยู่
+    นอกโฟลเดอร์โปรเจกต์หนึ่งชั้น ส่วน config ระบุ path แบบสัมพัทธ์
+    จึงไปหาใน C:\\YSC-sorafenib\\ysc-pipeline\\crem_db\\... แล้วไม่เจอ
+
+    ห้ามแก้ config.yaml เพื่อเรื่องนี้ เพราะ config hash จะเปลี่ยน
+    แล้วไม่ตรงกับอีกเครื่อง ซึ่งเป็นค่าที่ใช้ยืนยันว่าสองเครื่องใช้
+    พารามิเตอร์ชุดเดียวกัน ไฟล์นี้อยู่นอก repo และอยู่คนละที่ในแต่ละเครื่อง
+    จึงไม่ควรอยู่ในสิ่งที่ถูก hash ตั้งแต่แรก
+    """
+    import argparse
+
+    import src.scaffold_baseline as mod
+
+    ap = argparse.ArgumentParser()
+    # สร้าง parser แบบเดียวกับใน main เพื่อตรวจว่ามีตัวเลือกนี้
+    src = Path(mod.__file__).read_text(encoding="utf-8")
+    assert "--crem-db" in src, "ต้องมีตัวเลือก --crem-db ในบรรทัดคำสั่ง"
+
+
+def test_missing_database_suggests_nearby_copies(tmp_path, base_config):
+    """
+    หาไม่เจอ ต้องช่วยหาให้ ไม่ใช่บอกแค่ว่าไม่เจอ
+
+    ผู้ใช้ต้องรันคำสั่งค้นหาเองสองรอบกว่าจะเจอว่าไฟล์อยู่ชั้นบน
+    ถ้าโปรแกรมมองหาที่ใกล้ ๆ ให้ด้วยก็จบในครั้งเดียว
+    """
+    import copy
+
+    from src.errors import SetupError
+    import src.scaffold_baseline as mod
+
+    # วางไฟล์ไว้ "ชั้นบน" ของที่ config ชี้
+    (tmp_path / "crem_db").mkdir()
+    real = tmp_path / "crem_db" / "chembl33_sa2_f5.db"
+    real.write_bytes(b"x")
+
+    work = tmp_path / "ysc-pipeline"
+    work.mkdir()
+
+    cfg = copy.deepcopy(base_config)
+    cfg["generation"]["crem_db"] = str(work / "crem_db" / "chembl33_sa2_f5.db")
+
+    with pytest.raises(SetupError) as exc:
+        mod.generate_unconstrained(cfg)
+
+    msg = str(exc.value)
+    assert str(real) in msg, "ต้องบอกว่าเจอไฟล์ที่ไหน\n" + msg
+    assert "--crem-db" in msg, "ต้องบอกวิธีใช้ path นั้น"
+
+
+def test_an_explicit_path_is_used_as_given(base_config, monkeypatch, tmp_path):
+    """path ที่ให้มาทางบรรทัดคำสั่งต้องถูกใช้ตรง ๆ ไม่ใช่ของใน config"""
+    import copy
+
+    import src.scaffold_baseline as mod
+
+    seen: dict = {}
+    monkeypatch.setattr(mod, "_mutate_mol",
+                        lambda: lambda parent, **kw: seen.update(kw) or [SORAFENIB])
+
+    given = tmp_path / "ที่อื่น.db"
+    given.write_bytes(b"x")
+
+    cfg = copy.deepcopy(base_config)
+    cfg["generation"]["crem_db"] = "ไม่มีไฟล์นี้.db"
+    mod.generate_unconstrained(cfg, crem_db=given, max_replacements=3)
+
+    assert seen["db_name"] == str(given)

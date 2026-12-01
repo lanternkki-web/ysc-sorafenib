@@ -408,3 +408,39 @@ def test_save_results_script_keeps_the_figures():
 # หมายเหตุ: เทสต์ของ scripts/sync.bat ย้ายไปอยู่ที่ tests/test_sync.py แล้ว
 # ตรรกะทั้งหมดย้ายจาก batch ไป src/sync.py เพราะ batch เขียนเทสต์ไม่ได้
 # และพังบนเครื่องจริงด้วยปัญหาการแปลคำสั่งของ cmd.exe (1 ธ.ค. 2569)
+
+
+def test_doctor_checks_every_library_a_step_needs():
+    """
+    🔴 doctor ต้องตรวจไลบรารีที่ขั้นตอนไหนก็ตามต้องใช้
+
+    เคสจริง 1 ธ.ค. 2569: ผู้ใช้รัน conda install lightgbm xgboost แล้ว
+    plotly หายไปจาก environment โดยไม่มีใครรู้ doctor จับได้เพราะมี plotly
+    อยู่ในรายการ แต่ถ้าวันหนึ่ง lightgbm หรือ xgboost หายไปบ้าง
+    doctor จะไม่จับ แล้วผู้ใช้จะไปเจอตอนรัน ml-benchmark ซึ่งสายไปแล้ว
+
+    กฎคือ ทุกไลบรารีที่คำสั่งใดคำสั่งหนึ่งต้องใช้ ต้องอยู่ในรายการของ doctor
+    """
+    from src.cli import REQUIRED_PACKAGES
+
+    names = {n for n, _v in REQUIRED_PACKAGES}
+    for lib in ("lightgbm", "xgboost"):
+        assert lib in names, \
+            "{} ใช้ใน ml-benchmark แต่ doctor ไม่ตรวจ".format(lib)
+
+    # ของเดิมต้องยังอยู่ครบ
+    for lib in ("rdkit", "meeko", "crem", "matplotlib", "plotly"):
+        assert lib in names, "{} หายไปจากรายการ".format(lib)
+
+
+def test_version_pinned_packages_stay_pinned():
+    """
+    แพ็กเกจที่ตรึงเวอร์ชันไว้ต้องยังตรึงอยู่
+
+    rdkit / meeko / crem ตรึงไว้เพราะเวอร์ชันต่างกันให้ผลคำนวณต่างกัน
+    ส่วนไลบรารี ML ไม่ตรึง เพราะวิธีเทียบแบบจับคู่รับมือความต่างได้แล้ว
+    """
+    from src.cli import REQUIRED_PACKAGES
+
+    pinned = {n: v for n, v in REQUIRED_PACKAGES if v is not None}
+    assert set(pinned) == {"rdkit", "meeko", "crem", "dimorphite-dl"}, pinned
