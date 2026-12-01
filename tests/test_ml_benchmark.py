@@ -258,3 +258,74 @@ def test_boosters_are_configured_for_deterministic_results():
         n = FACTORIES[name](42).get_params().get("n_jobs")
         assert n is not None and n > 0, \
             "{} ต้องตรึงจำนวนเธรด ไม่ใช่ -1 ซึ่งขึ้นกับจำนวนคอร์".format(name)
+
+
+# ===========================================================================
+# 5. เทียบโมเดลด้วยผลต่างแบบจับคู่
+# ===========================================================================
+
+def test_paired_difference_uses_the_same_resamples_for_both_models():
+    """
+    🔴 เทียบสองโมเดลต้องสุ่ม bootstrap ชุดเดียวกัน
+
+    วิธีเดิม "ชนะถ้าค่าของ A สูงกว่าขอบบนของช่วง B" อ่อนไหวเกินไป
+    เพราะช่วงของแต่ละโมเดลรวมความผันผวนของการสุ่มข้อมูลเข้าไปทั้งก้อน
+    ทั้งที่สองโมเดลทำนายข้อมูล *ชุดเดียวกัน* ความผันผวนส่วนนั้นจึงหักล้างกันได้
+
+    เคสจริง 1 ธ.ค. 2569 — สองเครื่องที่ไลบรารีคนละเวอร์ชัน
+        เครื่อง A  xgboost rho 0.759  -> สรุปว่าชนะ ridge อย่างเดียว
+        เครื่อง B  xgboost rho 0.761  -> สรุปว่าชนะ ridge และ random_forest
+    ค่าต่างกัน 0.002 แต่ข้อสรุปคนละอย่าง เพราะเกณฑ์อยู่ตรงขอบพอดี
+
+    การสุ่มชุดเดียวกันทำให้ผลต่างเสถียรกว่ามาก และเป็นวิธีเดียวกับที่
+    ข้อเสนอข้อ 7.2 กำหนดไว้สำหรับเทียบ CRR ระหว่างวิธี
+    """
+    import numpy as np
+
+    from src.ml_benchmark import paired_delta
+
+    rng = np.random.default_rng(0)
+    y = rng.normal(-9.0, 1.0, 150)
+    good = y + rng.normal(0, 0.3, 150)
+    poor = y + rng.normal(0, 1.2, 150)
+
+    d = paired_delta(y, good, poor, rounds=300, seed=5)
+    assert d.value > 0, "โมเดลที่ทำนายแม่นกว่าต้องได้ค่าบวก"
+    assert d.lo > 0, "ต่างกันชัดขนาดนี้ ช่วงความเชื่อมั่นต้องไม่คร่อมศูนย์"
+    assert d.lo <= d.value <= d.hi
+
+
+def test_paired_delta_of_a_model_against_itself_is_exactly_zero():
+    """เทียบโมเดลกับตัวเอง ผลต่างต้องเป็นศูนย์สนิททุกรอบการสุ่ม"""
+    import numpy as np
+
+    from src.ml_benchmark import paired_delta
+
+    rng = np.random.default_rng(1)
+    y = rng.normal(-9.0, 1.0, 80)
+    p = y + rng.normal(0, 0.5, 80)
+
+    d = paired_delta(y, p, p, rounds=120, seed=9)
+    assert d.value == pytest.approx(0.0, abs=1e-12)
+    assert d.lo == pytest.approx(0.0, abs=1e-12)
+    assert d.hi == pytest.approx(0.0, abs=1e-12)
+
+
+def test_two_models_that_barely_differ_are_not_called_a_winner():
+    """
+    ต่างกันเล็กน้อยต้องไม่ถูกตัดสินว่าชนะ
+
+    นี่คือการป้องกันไม่ให้เกิดเคสเดิมซ้ำ — ความต่างระดับ noise
+    ต้องรายงานว่าไม่ต่างอย่างมีนัยสำคัญ
+    """
+    import numpy as np
+
+    from src.ml_benchmark import paired_delta
+
+    rng = np.random.default_rng(2)
+    y = rng.normal(-9.0, 1.0, 150)
+    a = y + rng.normal(0, 0.5, 150)
+    b = a + rng.normal(0, 0.004, 150)
+
+    d = paired_delta(y, a, b, rounds=300, seed=11)
+    assert d.lo <= 0 <= d.hi, "ช่วงต้องคร่อมศูนย์ จึงสรุปว่าไม่ต่าง"
