@@ -1,0 +1,282 @@
+# -*- coding: utf-8 -*-
+"""
+scaffold_baseline.py — การคุมโครงสร้างแกนมีผลจริงแค่ไหน
+
+คำถามที่ไฟล์นี้ตอบ
+---------------------------------------------------------------------------
+ชื่อโครงงานคือ "การสร้างโมเลกุลจากโครงสร้างแกน" (scaffold-based generation)
+แต่ตลอดทั้งโครงงานยังไม่มีการทดลองไหนพิสูจน์ว่า **การคุมแกนมีผลจริงแค่ไหน**
+เราคุมแกนไว้เพราะเชื่อว่าจำเป็น แต่ไม่เคยวัด
+
+ไฟล์นี้วัดออกมาเป็นตัวเลข โดยสร้างโมเลกุลสองชุดจาก **คลังชิ้นส่วนเดียวกัน
+พารามิเตอร์เดียวกัน** ต่างกันข้อเดียวคือ
+
+    คุมแกน     ส่ง replace_ids ให้ CReM = ห้ามแตะอะตอมของแกน diaryl urea
+    ไม่คุมแกน  ไม่ส่ง replace_ids = CReM แทนที่ได้ทุกตำแหน่งรวมทั้งแกน
+
+เป็นการทดลองที่มีตัวแปรต้นตัวเดียว จึงสรุปสาเหตุได้
+
+ทำไม baseline นี้แทนที่จะเทียบกับ VAE
+---------------------------------------------------------------------------
+อาจารย์ที่ปรึกษา (30 พ.ย. 2569) เสนอให้เทียบกับ VAE ซึ่งไม่ควรทำ เพราะ
+โมเดล generative แบบนั้นต้องการข้อมูลฝึกระดับแสนถึงล้านโมเลกุล ขณะที่เรามี
+3,322 ตัวที่สร้างจากแกนเดียว การเทียบจะไม่ยุติธรรมทั้งสองฝ่าย และกรรมการ
+จะรู้ทันทีว่าเทียบไม่แฟร์ กลายเป็นเสียคะแนนแทนที่จะได้
+
+baseline นี้ใช้คลังชิ้นส่วนเดียวกัน จึงเทียบกันได้ตรง ๆ และตอบคำถาม
+ที่อยู่ในชื่อโครงงานโดยตรง
+
+🔴 ฐานข้อมูลชิ้นส่วนของ CReM ไม่ได้อยู่ใน repo
+---------------------------------------------------------------------------
+ไฟล์ chembl33_sa2_f5.db ใหญ่หลายร้อย MB จึงมีอยู่เฉพาะบนเครื่องที่รัน
+คำสั่งนี้จึงรันได้เฉพาะบนเครื่องที่มีไฟล์นั้น
+
+ใช้งาน
+---------------------------------------------------------------------------
+    python -m src.cli scaffold-baseline
+    python -m src.cli scaffold-baseline --n 2000
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import dataclass, asdict
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from .errors import SetupError
+
+
+def _mutate_mol():
+    """คืนฟังก์ชัน mutate_mol ของ CReM — แยกไว้ให้เทสต์แทนที่ได้"""
+    from crem.crem import mutate_mol
+    return mutate_mol
+
+
+# ===========================================================================
+# ตรวจว่าแกนยังอยู่ไหม
+# ===========================================================================
+
+def has_scaffold(smiles: str, config: Mapping[str, Any]) -> bool:
+    """
+    โมเลกุลนี้ยังมีแกน diaryl urea อยู่หรือไม่
+
+    เรียก filters.has_scaffold ซึ่งเป็นตัวที่ขั้นคัดกรองใช้อยู่แล้ว
+    เพื่อให้คำว่า "ยังมีแกน" มีความหมายเดียวกันทั้งโครงงาน
+    ถ้านิยามต่างกันคนละที่ ตัวเลขที่รายงานจะเทียบกันไม่ได้
+    """
+    from rdkit import RDLogger
+
+    from .filters import has_scaffold as _has
+
+    RDLogger.DisableLog("rdApp.*")
+    return _has(smiles or "", config)
+
+
+def scaffold_retention(
+    smiles_list: Sequence[str], config: Mapping[str, Any]
+) -> tuple[int, int]:
+    """คืน (จำนวนที่ยังมีแกน, จำนวนทั้งหมด)"""
+    total = len(smiles_list)
+    kept = sum(1 for s in smiles_list if has_scaffold(s, config))
+    return kept, total
+
+
+# ===========================================================================
+# การสร้างแบบไม่คุมแกน
+# ===========================================================================
+
+def generate_unconstrained(
+    config: Mapping[str, Any],
+    crem_db: str | Path | None = None,
+    max_replacements: int | None = None,
+    ncores: int | None = None,
+) -> list[str]:
+    """
+    สร้างอนุพันธ์โดยปล่อยให้ CReM แทนที่ได้ทุกตำแหน่ง รวมทั้งแกน
+
+    🔴 ต้องไม่ส่ง replace_ids ไปเด็ดขาด
+    replace_ids คือรายการอะตอมที่อนุญาตให้แทนที่ การส่งค่าไปคือการคุมแกน
+    ถ้าเผลอส่งไปด้วย การทดลองจะกลายเป็นเทียบของเหมือนกันสองฝั่ง แล้วได้
+    ข้อสรุปว่า "การคุมแกนไม่มีผล" ซึ่งผิดและตรวจจับยากมาก เพราะทุกอย่าง
+    ดูทำงานปกติ
+
+    พารามิเตอร์อื่นทุกตัวใช้ค่าเดียวกับฝั่งที่คุมแกน เพื่อให้ต่างกันข้อเดียว
+    """
+    from rdkit import Chem
+
+    gcfg = config["generation"]
+    db_path = Path(crem_db if crem_db is not None else gcfg["crem_db"])
+    if not db_path.exists():
+        raise SetupError(
+            "ไม่พบฐานข้อมูลชิ้นส่วนของ CReM: {}\n"
+            "ไฟล์นี้ใหญ่หลายร้อย MB จึงไม่ได้เก็บใน repo\n"
+            "ต้องรันคำสั่งนี้บนเครื่องที่มีไฟล์นั้นอยู่".format(db_path))
+
+    parent = Chem.MolFromSmiles(config["chemistry"]["reference_ligand"]["smiles"])
+    mutate = _mutate_mol()
+    return list(mutate(
+        parent,
+        db_name=str(db_path),
+        radius=int(gcfg["radius"]),
+        min_inc=int(gcfg["min_inc"]),
+        max_inc=int(gcfg["max_inc"]),
+        max_replacements=int(
+            max_replacements if max_replacements is not None
+            else gcfg["max_replacements"]),
+        ncores=int(ncores if ncores is not None else gcfg["ncores"]),
+        seed=int(gcfg["seed"]),
+    ))
+
+
+# ===========================================================================
+# การเทียบ
+# ===========================================================================
+
+@dataclass
+class SideReport:
+    label: str
+    n: int = 0
+    scaffold_kept: int = 0
+    passed_filters: int = 0
+
+    @property
+    def scaffold_fraction(self) -> float:
+        return self.scaffold_kept / self.n if self.n else 0.0
+
+    @property
+    def filter_fraction(self) -> float:
+        return self.passed_filters / self.n if self.n else 0.0
+
+
+@dataclass
+class BaselineReport:
+    constrained: SideReport
+    unconstrained: SideReport
+
+    @property
+    def retention_gap(self) -> float:
+        """ผลต่างของสัดส่วนที่ยังมีแกน — ตัวเลขที่ต้องขึ้นสไลด์"""
+        return self.constrained.scaffold_fraction - self.unconstrained.scaffold_fraction
+
+    def summary(self) -> str:
+        L = ["การคุมโครงสร้างแกนมีผลจริงแค่ไหน", "",
+             "  สร้างจากคลังชิ้นส่วนเดียวกัน พารามิเตอร์เดียวกัน",
+             "  ต่างกันข้อเดียวคือส่ง replace_ids ให้ CReM หรือไม่", ""]
+        L.append("  {:<22}{:>10}{:>16}{:>18}".format(
+            "", "จำนวน", "ยังมีแกน", "ผ่านตัวกรองเคมี"))
+        L.append("")
+        for side, name in ((self.constrained, "คุมแกน (วิธีเรา)"),
+                           (self.unconstrained, "ไม่คุมแกน")):
+            L.append("  {:<22}{:>10,}{:>15.1%}{:>18.1%}".format(
+                name, side.n, side.scaffold_fraction, side.filter_fraction))
+
+        L += ["", "  {:<22}{:>41.1%}".format("ผลต่างของการคงแกน", self.retention_gap)]
+        if self.retention_gap > 0:
+            L += ["",
+                  "  การคุมแกนทำให้สัดส่วนโมเลกุลที่ยังมีแกน diaryl urea",
+                  "  สูงกว่าการปล่อยอิสระอยู่ {:.1f} จุดเปอร์เซ็นต์"
+                  .format(self.retention_gap * 100)]
+        else:
+            L += ["",
+                  "  🔴 การคุมแกนไม่ได้ทำให้คงแกนได้มากกว่า",
+                  "     ต้องตรวจว่าโหมดไม่คุมแกนส่ง replace_ids ไปด้วยหรือเปล่า"]
+        return "\n".join(L)
+
+
+def _passes_filters(smiles_list: Sequence[str], config: Mapping[str, Any]) -> int:
+    """
+    นับจำนวนที่ผ่านตัวกรองคุณสมบัติทางเคมีเบื้องต้น
+
+    ใช้ apply_filters ตัวเดียวกับที่ขั้นสร้างไลบรารีใช้ เพื่อให้ "ผ่านเกณฑ์"
+    หมายถึงสิ่งเดียวกันทั้งสองฝั่งของการเปรียบเทียบ
+    """
+    from .filters import apply_filters, reference_fingerprint
+
+    ref_fp = reference_fingerprint(config)
+    n = 0
+    for s in smiles_list:
+        try:
+            if apply_filters(s, config, ref_fp=ref_fp).passed:
+                n += 1
+        except ValueError:            # อ่าน SMILES ไม่ได้ = ไม่ผ่าน
+            continue
+    return n
+
+
+def compare_libraries(
+    constrained: Sequence[str],
+    unconstrained: Sequence[str],
+    config: Mapping[str, Any],
+) -> BaselineReport:
+    """เทียบสองไลบรารีด้วยการคงแกนและการผ่านตัวกรอง"""
+    if not constrained and not unconstrained:
+        raise SetupError(
+            "ไม่มีโมเลกุลให้เทียบ\n"
+            "ขั้นตอนก่อนหน้า: python -m src.cli generate")
+
+    out = []
+    for lst, label in ((constrained, "คุมแกน"), (unconstrained, "ไม่คุมแกน")):
+        kept, total = scaffold_retention(lst, config)
+        out.append(SideReport(label=label, n=total, scaffold_kept=kept,
+                              passed_filters=_passes_filters(lst, config)))
+    return BaselineReport(constrained=out[0], unconstrained=out[1])
+
+
+# ===========================================================================
+# CLI
+# ===========================================================================
+
+def main(argv: Sequence[str] | None = None) -> int:
+    from .db import load_config
+    from .generate import generate_with_crem, read_library_csv
+
+    ap = argparse.ArgumentParser(
+        description="วัดว่าการคุมโครงสร้างแกนมีผลจริงแค่ไหน")
+    ap.add_argument("--config", default="config/config.yaml")
+    ap.add_argument("--n", type=int, default=None,
+                    help="จำนวนโมเลกุลที่สร้างต่อฝั่ง (ไม่ระบุ = ตาม config)")
+    ap.add_argument("--library", default="data/processed/library_filtered.csv",
+                    help="ไลบรารีที่คุมแกนซึ่งมีอยู่แล้ว ไม่ต้องสร้างใหม่")
+    ap.add_argument("--out", default="data/processed/scaffold_baseline.json")
+    args = ap.parse_args(argv)
+
+    config = load_config(args.config)
+
+    lib = Path(args.library)
+    if lib.exists():
+        rows = read_library_csv(lib)
+        key = "smiles" if rows and "smiles" in rows[0] else list(rows[0])[0]
+        constrained = [r[key] for r in rows]
+        if args.n:
+            constrained = constrained[:args.n]
+        print("ใช้ไลบรารีที่คุมแกนซึ่งมีอยู่แล้ว {:,} โมเลกุล".format(len(constrained)))
+    else:
+        print("สร้างไลบรารีที่คุมแกนใหม่ ...")
+        constrained = generate_with_crem(config, max_replacements=args.n)
+
+    print("สร้างไลบรารีแบบไม่คุมแกน ...")
+    unconstrained = generate_unconstrained(config, max_replacements=args.n)
+
+    rep = compare_libraries(constrained, unconstrained, config)
+
+    print("=" * 74)
+    print(rep.summary())
+    print("=" * 74)
+
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({
+        "constrained": asdict(rep.constrained),
+        "unconstrained": asdict(rep.unconstrained),
+        "retention_gap": rep.retention_gap,
+        "scaffold_smarts": config["chemistry"]["scaffold"]["smarts"],
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+    print("\nเขียนผลแล้ว -> {}".format(out))
+    return 0
+
+
+if __name__ == "__main__":                                 # pragma: no cover
+    sys.exit(main())
