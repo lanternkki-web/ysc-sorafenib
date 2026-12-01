@@ -132,3 +132,45 @@ def test_bat_file_only_calls_python():
 def test_cli_knows_the_step():
     from src.cli import STEPS
     assert "sync" in {name for name, _m, _d in STEPS}
+
+
+# ===========================================================================
+# 4. ชื่อไฟล์ภาษาไทยที่ git หนีอักขระให้
+# ===========================================================================
+
+def test_git_quoted_thai_filename_is_still_recognised():
+    """
+    🔴 git หนีอักขระที่ไม่ใช่ ASCII แล้วครอบด้วยเครื่องหมายคำพูด
+
+    เคสจริง 1 ธ.ค. 2569: conflict ที่ figures/คำอธิบายรูป.md
+    git diff --name-only คืนค่ามาเป็น
+
+        "figures/\\340\\270\\204\\340\\270\\263\\340\\270\\255..."
+
+    ชื่อจึงไม่ขึ้นต้นด้วย figures/ โค้ดเลยคิดว่าเป็นซอร์สโค้ด แล้วหยุด
+    ทั้งที่เป็นไฟล์ผลที่แก้ conflict ให้เองได้
+
+    ผลคือผู้ใช้ติดค้างอยู่กลาง merge โดยไม่มีทางไปต่อ
+    """
+    quoted = ('"figures/\\340\\270\\204\\340\\270\\263\\340\\270\\255'
+              '\\340\\270\\230\\340\\270\\264\\340\\270\\232\\340\\270\\262'
+              '\\340\\270\\242\\340\\270\\243\\340\\270\\271\\340\\270\\233.md"')
+    assert is_generated(quoted), "ต้องรู้ว่าเป็นไฟล์ใน figures/"
+
+
+def test_quoted_source_path_still_stops_everything():
+    """ชื่อไฟล์โค้ดที่ถูกครอบด้วยเครื่องหมายคำพูด ก็ยังต้องหยุด"""
+    assert not is_generated('"src/figures.py"')
+    _auto, stop = classify_conflicts(['"src/figures.py"',
+                                      "data/processed/ranking.csv"])
+    assert stop == ['"src/figures.py"']
+
+
+def test_unquoting_handles_escaped_characters():
+    """ถอดรหัสที่ git ใช้ได้ถูกต้อง ทั้งเลขฐานแปดและอักขระหนี"""
+    from src.sync import unquote_git_path
+
+    assert unquote_git_path("src/figures.py") == "src/figures.py"
+    assert unquote_git_path('"figures/\\340\\270\\204.md"').startswith("figures/")
+    assert unquote_git_path('"a\\"b.txt"') == 'a"b.txt'
+    assert unquote_git_path('"tab\\there.txt"') == "tab\there.txt"
