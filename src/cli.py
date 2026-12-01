@@ -92,6 +92,10 @@ REQUIRED_PACKAGES = [
     ("scikit-learn", None),
     ("matplotlib", None),
     ("plotly", None),
+    # สองตัวนี้ใช้ใน ml-benchmark — ไม่ตรึงเวอร์ชัน เพราะวิธีเทียบแบบจับคู่
+    # รับมือความต่างของเวอร์ชันได้แล้ว แต่ต้องมีอยู่ ไม่งั้นคำสั่งข้ามโมเดลไป
+    ("lightgbm", None),
+    ("xgboost", None),
     ("psutil", None),
     ("pyyaml", None),
     ("pytest", None),

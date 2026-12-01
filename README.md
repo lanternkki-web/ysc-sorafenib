@@ -136,7 +136,7 @@ scripts\sync.bat
 python -m pytest -q
 ```
 
-ผลลัพธ์ที่ถูกต้องคือ `764 passed`
+ผลลัพธ์ที่ถูกต้องคือ `766 passed`
 
 ---
 
