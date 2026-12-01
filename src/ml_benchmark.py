@@ -254,18 +254,49 @@ def _make_lgbm(seed: int):
 
 
 def _make_xgb(seed: int):
+    """
+    🔴 device="cpu" ตรึงไว้โดยตั้งใจ ห้ามเอาออก
+
+    ถ้าไม่กำหนด XGBoost บนเครื่องที่มี GPU จะเลือกใช้ GPU เอง ซึ่งรวมเลข
+    ทศนิยมคนละลำดับกับ CPU ได้ต้นไม้คนละต้น แล้วผลจะไม่ตรงกันข้ามเครื่อง
+
+    เคสจริง 1 ธ.ค. 2569 — คำสั่งเดียวกัน ข้อมูลเดียวกัน สองเครื่อง
+        xgboost 3.4.1 ไม่มี GPU    rho 0.759  ชนะ ridge
+        xgboost 3.4.2 build cuda   rho 0.762  ชนะ ridge + random_forest
+    ความต่างนี้เปลี่ยนข้อสรุป ไม่ใช่แค่ทศนิยมท้าย ๆ
+    """
     import xgboost as xgb
     return xgb.XGBRegressor(
         n_estimators=400, learning_rate=0.05, max_depth=6,
         min_child_weight=3, subsample=0.8, colsample_bytree=0.6,
         reg_lambda=1.0, random_state=seed, n_jobs=-1, tree_method="hist",
-        verbosity=0)
+        device="cpu", verbosity=0)
 
 
 FACTORIES: dict[str, Callable[[int], Any]] = {
     "ridge": _make_ridge, "random_forest": _make_rf,
     "lightgbm": _make_lgbm, "xgboost": _make_xgb,
 }
+
+
+def library_versions() -> dict[str, str]:
+    """
+    เวอร์ชันของไลบรารีที่ผลิตตัวเลขในรายงานนี้
+
+    บันทึกไว้กับผลเสมอ เพื่อให้ความต่างที่เกิดขึ้นภายหลังสืบกลับได้
+    หลักการเดียวกับที่ตาราง runs เก็บ package_versions_json ไว้กับคะแนน docking
+    """
+    import importlib
+
+    out: dict[str, str] = {}
+    for key, mod in (("sklearn", "sklearn"), ("lightgbm", "lightgbm"),
+                     ("xgboost", "xgboost"), ("numpy", "numpy"),
+                     ("scipy", "scipy"), ("rdkit", "rdkit")):
+        try:
+            out[key] = str(getattr(importlib.import_module(mod), "__version__", "?"))
+        except ImportError:
+            continue
+    return out
 
 
 def available_models() -> list[str]:
@@ -309,6 +340,7 @@ class BenchmarkReport:
     k_values: list[int] = None                     # type: ignore[assignment]
     results: list[ModelResult] = None              # type: ignore[assignment]
     skipped: dict[str, str] = None                 # type: ignore[assignment]
+    versions: dict[str, str] = None                # type: ignore[assignment]
 
     def summary(self) -> str:
         L = ["เทียบโมเดลเรียนรู้ของเครื่อง — ข้อมูลและการแบ่งชุดเดียวกันทุกโมเดล", ""]
@@ -353,6 +385,11 @@ class BenchmarkReport:
 
         for name, why in (self.skipped or {}).items():
             L.append("  ข้าม {}: {}".format(name, why))
+
+        if self.versions:
+            L += ["", "  เวอร์ชันไลบรารีที่ผลิตตัวเลขชุดนี้",
+                  "    " + "  ".join("{} {}".format(k, v)
+                                     for k, v in sorted(self.versions.items()))]
         return "\n".join(L)
 
 
@@ -423,7 +460,7 @@ def run_benchmark(
     return BenchmarkReport(
         receptor=name, n_molecules=len(y), n_splits=n_splits,
         n_features=int(X.shape[1]), k_values=k_values,
-        results=results, skipped=skipped)
+        results=results, skipped=skipped, versions=library_versions())
 
 
 # ===========================================================================
@@ -462,6 +499,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                      "top_k_overlap": {str(k): v for k, v in r.overlap.items()}}
                     for r in rep.results],
         "skipped": rep.skipped,
+        "library_versions": rep.versions,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print("\nเขียนผลแล้ว -> {}".format(out))
     return 0

@@ -177,3 +177,57 @@ def test_missing_library_is_reported_not_crashed():
 def test_cli_knows_the_step():
     from src.cli import STEPS
     assert "ml-benchmark" in {name for name, _m, _d in STEPS}
+
+
+# ===========================================================================
+# 4. ผลต้องตรงกันข้ามเครื่อง
+# ===========================================================================
+
+def test_xgboost_is_pinned_to_cpu():
+    """
+    🔴 XGBoost ต้องถูกบังคับให้ใช้ CPU เสมอ
+
+    เคสจริง 1 ธ.ค. 2569: รันคำสั่งเดียวกันบนสองเครื่องได้ผลต่างกัน
+
+        เครื่อง A (xgboost 3.4.1 ไม่มี GPU)   rho 0.759  ชนะ ridge
+        เครื่อง B (xgboost 3.4.2 build cuda)  rho 0.762  ชนะ ridge + random_forest
+
+    ความต่างนี้เปลี่ยน *ข้อสรุป* ไม่ใช่แค่ทศนิยม เพราะเกณฑ์ตัดสินคือ
+    "ชนะออกนอกช่วงความเชื่อมั่นหรือไม่"
+
+    สาเหตุ: พารามิเตอร์ device ไม่ได้ถูกกำหนด XGBoost บนเครื่องที่มี GPU
+    จึงเลือกใช้ GPU ซึ่งรวมเลขทศนิยมคนละลำดับกับ CPU ได้ต้นไม้คนละต้น
+
+    โครงงานนี้อ้างความสามารถในการทำซ้ำเป็นจุดแข็ง (คะแนน docking 152 งาน
+    ตรงกันทุกตัวข้ามเครื่อง) ผลที่ไม่ตรงกันในส่วน ML จึงเป็นเรื่องใหญ่
+    """
+    from src.ml_benchmark import FACTORIES
+
+    model = FACTORIES["xgboost"](42)
+    assert model.get_params().get("device") == "cpu", \
+        "ต้องกำหนด device='cpu' ไม่งั้นเครื่องที่มี GPU จะได้ผลต่างออกไป"
+
+
+def test_every_model_gets_the_same_seed_pinned():
+    """ทุกโมเดลที่รับ seed ต้องถูกกำหนดค่าเดิม ไม่งั้นรันซ้ำได้ผลไม่เหมือนเดิม"""
+    from src.ml_benchmark import FACTORIES
+
+    for name in ("random_forest", "lightgbm", "xgboost"):
+        p = FACTORIES[name](7).get_params()
+        assert p.get("random_state") == 7, "{} ไม่ได้ตรึง random_state".format(name)
+
+
+def test_report_records_library_versions():
+    """
+    ต้องบันทึกเวอร์ชันไลบรารีไว้กับผล
+
+    ถ้าวันหนึ่งตัวเลขไม่ตรงกันอีก จะได้รู้ทันทีว่าเพราะเวอร์ชันต่างกัน
+    ไม่ใช่ต้องมานั่งเดา — เป็นหลักการเดียวกับที่ตาราง runs เก็บ
+    package_versions_json ไว้กับคะแนน docking ทุกค่า
+    """
+    from src.ml_benchmark import library_versions
+
+    v = library_versions()
+    assert "sklearn" in v
+    for name, ver in v.items():
+        assert isinstance(ver, str) and ver, "{} ต้องมีเวอร์ชันเป็นข้อความ".format(name)
