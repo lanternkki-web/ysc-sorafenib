@@ -438,4 +438,42 @@ def test_sync_script_commits_results_before_pulling():
     assert i_add < i_commit < i_pull, "ต้อง add แล้ว commit ก่อน pull"
 
     assert "git reset --hard" not in text, "ห้ามล้างงานของผู้ใช้ทิ้ง"
-    assert "git checkout --" not in text, "ห้ามทิ้งไฟล์ผลที่ยังไม่ได้เก็บ"
+
+    # ห้ามทิ้งไฟล์ที่ยังไม่ได้เก็บ — เช็คที่ "ก่อน commit" ไม่ใช่ห้ามทั้งไฟล์
+    # เพราะหลัง commit แล้ว git checkout --theirs ใช้แก้ conflict ได้อย่างปลอดภัย
+    # งานของผู้ใช้ถูกเก็บไว้ในคอมมิตเรียบร้อยแล้ว ไม่มีอะไรหาย
+    before_commit = text[:i_commit]
+    assert "git checkout" not in before_commit, \
+        "ห้ามทิ้งไฟล์ผลก่อนที่จะ commit เก็บไว้"
+
+
+def test_sync_script_resolves_conflicts_only_in_generated_files():
+    """
+    🔴 conflict ในไฟล์ผลที่สร้างใหม่ได้ ต้องแก้ให้อัตโนมัติ
+       แต่ conflict ในซอร์สโค้ดต้องหยุดให้คนดู
+
+    เคสจริง 1 ธ.ค. 2569: sync.bat commit ผลของผู้ใช้ก่อน pull ตามที่ออกแบบ
+    แล้วเจอ CONFLICT ที่ data/processed/ml_benchmark.json เพราะทั้งสองฝั่ง
+    รันคำสั่งเดียวกันแล้วได้ไฟล์คนละเวอร์ชัน
+
+        CONFLICT (content): Merge conflict in data/processed/ml_benchmark.json
+
+    ไฟล์นี้เป็นผลลัพธ์ที่คำสั่งเขียนทับใหม่ทุกครั้งที่รัน การให้ผู้ใช้มานั่ง
+    แก้ conflict ด้วยมือจึงไม่มีประโยชน์ และผู้ใช้ไม่มีทางรู้ว่าต้องเลือกฝั่งไหน
+
+    แต่ conflict ในไฟล์ซอร์สโค้ดเป็นคนละเรื่อง ต้องหยุดเสมอ
+    """
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "sync.bat"
+    text = "\n".join(
+        ln for ln in script.read_text(encoding="utf-8").splitlines()
+        if not ln.strip().lower().startswith("rem"))
+
+    assert "--theirs" in text or "checkout --theirs" in text, \
+        "ต้องแก้ conflict ของไฟล์ผลโดยเอาฝั่งที่ดึงมา"
+    assert "data/processed" in text, "ต้องระบุขอบเขตว่าแก้เฉพาะไฟล์ผล"
+    assert "diff --name-only --diff-filter=U" in text, \
+        "ต้องดูรายชื่อไฟล์ที่ conflict ก่อน ไม่ใช่เหมาเอาทั้งหมด"
+    assert "git merge --abort" in text or "หยุด" in text, \
+        "ถ้า conflict ไม่ได้อยู่แค่ในไฟล์ผล ต้องหยุด"
