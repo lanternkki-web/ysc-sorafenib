@@ -114,6 +114,12 @@ python -m src.cli doctor
 ## ดึงโค้ดใหม่จาก GitHub
 
 ```
+python -m src.cli sync
+```
+
+บน Windows เรียกผ่านไฟล์นี้ก็ได้ ผลเหมือนกัน
+
+```
 scripts\sync.bat
 ```
 
@@ -130,7 +136,7 @@ scripts\sync.bat
 python -m pytest -q
 ```
 
-ผลลัพธ์ที่ถูกต้องคือ `735 passed`
+ผลลัพธ์ที่ถูกต้องคือ `752 passed`
 
 ---
 
