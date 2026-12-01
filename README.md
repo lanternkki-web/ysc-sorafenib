@@ -90,7 +90,7 @@ conda install -y -c conda-forge rdkit=2026.09.1 gemmi numpy scipy pandas scikit-
 ```
 
 ```
-pip install crem==0.3.2 dimorphite-dl==2.1.0 meeko==0.8.0 psutil pytest pyyaml plotly
+pip install crem==0.3.2 dimorphite-dl==2.1.0 meeko==0.8.0 psutil pytest pyyaml plotly lightgbm xgboost
 ```
 
 > 🔴 **สองคำสั่งแรกข้ามไม่ได้** ถ้าลงทับลงไปใน `(base)` ซึ่งเป็น environment
@@ -117,7 +117,7 @@ python -m src.cli doctor
 python -m pytest -q
 ```
 
-ผลลัพธ์ที่ถูกต้องคือ `709 passed`
+ผลลัพธ์ที่ถูกต้องคือ `719 passed`
 
 ---
 
