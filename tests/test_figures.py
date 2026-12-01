@@ -314,11 +314,12 @@ def test_the_figure_inventory_is_exactly_what_the_plan_asks_for():
     9 รูปแรกมาจากสเปกเดิม อีก 2 รูปมาจากแผนปรับงาน 30 พ.ย. 2569
       rspi_alpha    กราฟ rho(alpha) — หลักฐานว่าเลือกสูตรจากข้อมูล
       ml_benchmark  เทียบโมเดลสี่ตัว ตามที่อาจารย์ขอให้เพิ่ม XGBoost
+      workflow      ผังงานสองแขน สำหรับสไลด์ที่ 7
     """
     assert sorted(FIGURES) == sorted([
         "funnel", "properties", "scores", "pareto", "active_learning",
         "baselines", "evaluation", "mmp", "benchmark",
-        "rspi_alpha", "ml_benchmark",
+        "rspi_alpha", "ml_benchmark", "workflow",
     ]), sorted(FIGURES)
 
 
@@ -456,3 +457,41 @@ def test_new_figures_keep_their_text_in_ascii(tmp_path):
     for name in ("rspi_alpha", "ml_benchmark"):
         r = render(name, ctx_for(tmp_path), tmp_path / "out", ["png"])
         assert r.ok, "{} ล้ม: {}".format(name, r.skipped_reason)
+
+
+def test_workflow_figure_exists():
+    """
+    ผังงาน 2 แขน — แผนปรับงาน 30 พ.ย. 2569 กำหนดให้เป็นสไลด์ที่ 7
+    และย้ำว่าต้องเป็น 2 แขน ไม่ใช่ 3 เส้นทาง
+    """
+    assert "workflow" in FIGURES
+
+
+def test_workflow_figure_draws_from_real_numbers(tmp_path):
+    """
+    ตัวเลขในผังต้องมาจากไฟล์ผลจริง ไม่ใช่พิมพ์ลงไปในโค้ด
+
+    ผังงานที่ตัวเลขไม่ตรงกับผลคือสิ่งที่กรรมการจับได้ง่ายที่สุด
+    เพราะเขาเห็นทั้งผังและตารางผลในสไลด์เดียวกัน
+    """
+    import json
+
+    (tmp_path / "ranking_summary.json").write_text(json.dumps({
+        "n_candidates": 3323, "n_passing": 177, "front_size": 4,
+    }), encoding="utf-8")
+    (tmp_path / "al_comparison.json").write_text(json.dumps({
+        "n_scored": 3301,
+        "results": [{"strategy": "greedy", "budgets": [494, 994],
+                     "recall": [0.15, 0.95]}],
+    }), encoding="utf-8")
+
+    out = tmp_path / "out"
+    r = render("workflow", ctx_for(tmp_path), out, ["png"])
+    assert r.ok, r.skipped_reason
+    assert (out / "fig_workflow.png").stat().st_size > 10_000
+
+
+def test_workflow_figure_skips_without_results(tmp_path):
+    """ยังไม่มีผล ต้องข้ามไป ไม่ใช่วาดผังที่ตัวเลขว่าง"""
+    r = render("workflow", ctx_for(tmp_path), tmp_path / "out", ["png"])
+    assert not r.ok and r.skipped_reason

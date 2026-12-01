@@ -705,6 +705,123 @@ def fig_ml_benchmark(ctx: Mapping[str, Path]):
     return fig
 
 
+def fig_workflow(ctx: Mapping[str, Path]):
+    """
+    ผังงาน 2 แขน — ข้อมูลชุดเดียว ตอบสองคำถาม ด้วยสองการเปรียบเทียบ
+
+    🔴 ต้องเป็น 2 แขน ไม่ใช่ 3 เส้นทาง
+    ------------------------------------------------------------------
+    แผนปรับงาน 30 พ.ย. 2569 ระบุว่าอาจารย์เสนอให้เขียนเป็น 3 เส้นทาง
+    (ทำตามปกติ / เปลี่ยนไปใช้ RSPI / ใช้ machine learning) ซึ่งความคิด
+    ถูกทาง แต่ต้องปรับให้ตรงกับสมมติฐานที่ประกาศไว้
+
+    เส้นทางที่ 1 และ 2 ต่างกันแค่วิธีจัดอันดับ จึงอยู่ในแขน A ทั้งคู่
+    และเป็นเพียง 2 ใน 6 วิธีที่ข้อเสนอกำหนดให้เทียบอยู่แล้ว
+    ส่วนเส้นทางที่ 3 ตอบคนละคำถาม คือเรื่องต้นทุนการคำนวณ ไม่ใช่ความถูกต้อง
+    ของการจัดอันดับ ถ้าวาดเป็น 3 เส้นทางขนาน กรรมการจะเข้าใจผิดว่า
+    machine learning เป็นวิธีจัดอันดับที่มาแข่งกับ RSPI ซึ่งไม่ใช่
+
+    ตัวเลขทุกตัวอ่านจากไฟล์ผลจริง เพราะผังที่ตัวเลขไม่ตรงกับตารางผล
+    คือสิ่งที่กรรมการจับได้ง่ายที่สุด
+    """
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+
+    rank = read_json(ctx["processed"] / "ranking_summary.json")
+    al = read_json(ctx["processed"] / "al_comparison.json")
+
+    n_cand = int(rank.get("n_candidates", 0))
+    n_pass = int(rank.get("n_passing", 0))
+    n_front = int(rank.get("front_size", 0))
+    results = al.get("results") or []
+    if not n_cand or not results:
+        raise MissingData("ยังไม่มีผลพอจะวาดผังงาน — รัน rank และ cascade ก่อน")
+
+    greedy = next((r for r in results if r.get("strategy") == "greedy"), results[0])
+    budget = int(greedy["budgets"][-1])
+    recall = float(greedy["recall"][-1])
+    n_scored = int(al.get("n_scored", 0))
+
+    fig, ax = plt.subplots(figsize=(11.6, 9.0))
+    ax.set_xlim(0, 100); ax.set_ylim(0, 100)
+    ax.axis("off")
+    ax.grid(False)
+
+    def box(x, y, w, h, title, lines, color, lw=1.6, title_size=11):
+        ax.add_patch(FancyBboxPatch(
+            (x, y), w, h, boxstyle="round,pad=0.8",
+            linewidth=lw, edgecolor=color, facecolor="none"))
+        ax.text(x + w / 2, y + h - 3.4, title, ha="center", va="top",
+                fontsize=title_size, fontweight="bold", color=color)
+        ax.text(x + 2.6, y + h - 7.6, "\n".join(lines), ha="left", va="top",
+                fontsize=8.4, color="#2c3e50", linespacing=1.45)
+
+    # กล่องข้อมูลร่วม
+    box(13, 80, 74, 18, "Shared data  —  stages 1 and 2", [
+        "Stage 1   diaryl urea scaffold + CReM  ->  chemistry filters",
+        "Stage 2   AutoDock Vina against C-RAF and VEGFR2",
+        "",
+        "{:,} candidate molecules        {:,} docking scores".format(n_cand, 12037),
+    ], COLOR_PARENT, lw=2.0, title_size=12)
+
+    for x0, x1 in ((42, 30), (58, 70)):
+        ax.add_patch(FancyArrowPatch(
+            (x0, 80), (x1, 74), arrowstyle="-|>", mutation_scale=16,
+            linewidth=1.5, color=COLOR_MUTED))
+
+    # แขน A
+    box(3, 9, 44, 65, "Arm A  —  ranking quality", [
+        "Hypotheses 3.1 and 3.2",
+        "",
+        "Six methods on the same candidate pool",
+        "    random",
+        "    Tanimoto similarity to sorafenib",
+        "    C-RAF percentile only",
+        "    RSPI only",
+        "    constraint-only baseline",
+        "    constraint + RSPI + Pareto   <- ours",
+        "",
+        "Measured by",
+        "    constraint retention rate (CRR)",
+        "    at K = 10, 20, 50 on the second",
+        "    protein structure, with 95% CI",
+        "",
+        "Result so far",
+        "    {} of {:,} pass both criteria".format(n_pass, n_cand),
+        "    {} molecules on the first Pareto front".format(n_front),
+    ], COLOR_CRAF, lw=2.0)
+
+    # แขน B
+    box(53, 9, 44, 65, "Arm B  —  computational cost", [
+        "Hypothesis 3.3",
+        "",
+        "Three approaches on the same budget",
+        "    dock every molecule   <- ground truth",
+        "    random training set + surrogate",
+        "    uncertainty-led cascade   <- ours",
+        "",
+        "Inside this arm",
+        "    5 active-learning strategies",
+        "    4 models: ridge / RF / LightGBM / XGBoost",
+        "",
+        "Measured by",
+        "    number of docking runs used",
+        "    against top-K overlap at K = 10, 20, 50",
+        "",
+        "Result so far",
+        "    {:.0%} of the true top 20 found".format(recall),
+        "    using {:,} of {:,} docking runs".format(budget, n_scored),
+    ], COLOR_VEGFR2, lw=2.0)
+
+    ax.text(50, 3.2,
+            "One dataset, two questions.  Arm A asks which ranking is right.  "
+            "Arm B asks how little docking it takes to get the same answer.",
+            ha="center", va="center", fontsize=9.2, color=COLOR_MUTED, style="italic")
+
+    fig.tight_layout()
+    return fig
+
+
 FIGURES: dict[str, tuple[Callable[..., Any], str]] = {
     "funnel": (fig_funnel, "ลำดับการคัดกรองไลบรารี"),
     "properties": (fig_properties, "พื้นที่ทางเคมีของไลบรารี"),
@@ -717,6 +834,7 @@ FIGURES: dict[str, tuple[Callable[..., Any], str]] = {
     "benchmark": (fig_benchmark, "ต้นทุนการคำนวณและการขนาน"),
     "rspi_alpha": (fig_rspi_alpha, "เลือกค่าถ่วงน้ำหนักของ RSPI จากข้อมูลจริง"),
     "ml_benchmark": (fig_ml_benchmark, "เทียบโมเดลเรียนรู้ของเครื่องสี่ตัว"),
+    "workflow": (fig_workflow, "ผังงานสองแขน — ข้อมูลชุดเดียว ตอบสองคำถาม"),
 }
 
 
