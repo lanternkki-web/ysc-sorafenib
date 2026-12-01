@@ -54,6 +54,12 @@ from .errors import SetupError
 # ที่เพิ่มขึ้นซื้ออะไรได้บ้าง
 MODEL_ORDER = ["ridge", "random_forest", "lightgbm", "xgboost"]
 
+# 🔴 จำนวนเธรดคงที่ ไม่ใช่ -1
+# n_jobs = -1 ทำให้จำนวนเธรดเท่ากับจำนวนคอร์ของเครื่อง ซึ่งต่างกันไป
+# การรวมเลขทศนิยมของ gradient boosting จึงคนละลำดับ ได้ผลไม่ตรงกันข้ามเครื่อง
+# ตั้งไว้ที่ 4 เพราะเครื่องที่ใช้ในโครงงานนี้มีอย่างน้อย 4 คอร์ทั้งคู่
+BOOSTER_THREADS = 4
+
 MODEL_ROLE = {
     "ridge":         "baseline เชิงเส้น — ตอบว่าปัญหานี้ยากจริงไหม",
     "random_forest": "baseline ที่แข็งบน fingerprint (ตัวที่ใช้อยู่จริง)",
@@ -246,11 +252,22 @@ def _make_rf(seed: int):
 
 
 def _make_lgbm(seed: int):
+    """
+    🔴 deterministic / force_row_wise / n_jobs คงที่ ตรึงไว้โดยตั้งใจ
+
+    ถ้าไม่ตรึง LightGBM เลือกวิธีสร้าง histogram เองตามรูปร่างข้อมูลและ
+    จำนวนคอร์ ผลที่ได้จึงต่างกันเล็กน้อยข้ามเครื่อง
+
+    เคสจริง 1 ธ.ค. 2569 — สองเครื่อง ทั้งคู่บน CPU
+        top-50 overlap  32%  เทียบกับ  34%
+    """
     import lightgbm as lgb
     return lgb.LGBMRegressor(
         n_estimators=400, learning_rate=0.05, num_leaves=31,
         min_child_samples=10, subsample=0.8, subsample_freq=1,
-        colsample_bytree=0.6, random_state=seed, n_jobs=-1, verbose=-1)
+        colsample_bytree=0.6, random_state=seed,
+        n_jobs=BOOSTER_THREADS, deterministic=True, force_row_wise=True,
+        verbose=-1)
 
 
 def _make_xgb(seed: int):
@@ -269,8 +286,8 @@ def _make_xgb(seed: int):
     return xgb.XGBRegressor(
         n_estimators=400, learning_rate=0.05, max_depth=6,
         min_child_weight=3, subsample=0.8, colsample_bytree=0.6,
-        reg_lambda=1.0, random_state=seed, n_jobs=-1, tree_method="hist",
-        device="cpu", verbosity=0)
+        reg_lambda=1.0, random_state=seed, n_jobs=BOOSTER_THREADS,
+        tree_method="hist", device="cpu", verbosity=0)
 
 
 FACTORIES: dict[str, Callable[[int], Any]] = {

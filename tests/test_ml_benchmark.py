@@ -231,3 +231,30 @@ def test_report_records_library_versions():
     assert "sklearn" in v
     for name, ver in v.items():
         assert isinstance(ver, str) and ver, "{} ต้องมีเวอร์ชันเป็นข้อความ".format(name)
+
+
+def test_boosters_are_configured_for_deterministic_results():
+    """
+    🔴 LightGBM และ XGBoost ต้องตั้งค่าให้ผลไม่ขึ้นกับจำนวนเธรดของเครื่อง
+
+    เคสจริง 1 ธ.ค. 2569 — รันบนสองเครื่อง ทั้งคู่บน CPU
+        lightgbm  top-50 overlap  32%  เทียบกับ  34%
+        lightgbm  ช่วง CI ล่าง   0.741 เทียบกับ 0.740
+
+    เล็กกว่าเคสของ XGBoost มาก แต่เป็นอาการเดียวกัน: n_jobs = -1 ทำให้
+    จำนวนเธรดขึ้นกับจำนวนคอร์ของเครื่อง การรวมเลขทศนิยมจึงคนละลำดับ
+
+    random_forest ของ scikit-learn ไม่มีปัญหานี้ เพราะต้นไม้แต่ละต้น
+    สร้างจากสายสุ่มที่ตรึงไว้แล้ว เป็นอิสระจากกัน จำนวนเธรดจึงไม่มีผล
+    """
+    from src.ml_benchmark import FACTORIES
+
+    lgbm = FACTORIES["lightgbm"](42).get_params()
+    assert lgbm.get("deterministic") is True, "LightGBM ต้องเปิด deterministic"
+    assert lgbm.get("force_row_wise") is True, \
+        "ต้องตรึงวิธีสร้าง histogram ไม่งั้น LightGBM เลือกเองตามเครื่อง"
+
+    for name in ("lightgbm", "xgboost"):
+        n = FACTORIES[name](42).get_params().get("n_jobs")
+        assert n is not None and n > 0, \
+            "{} ต้องตรึงจำนวนเธรด ไม่ใช่ -1 ซึ่งขึ้นกับจำนวนคอร์".format(name)
