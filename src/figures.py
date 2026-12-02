@@ -108,6 +108,10 @@ def setup_style() -> None:
         "grid.alpha": 0.25,
         "legend.frameon": False,
         "figure.autolayout": True,
+        # 🔴 ตรึงรหัส id ใน .svg ให้เหมือนเดิมทุกครั้งที่รัน
+        # matplotlib สุ่ม id ของ clip path ใหม่ทุกโปรเซส ไฟล์ .svg จึงต่างกัน
+        # ทุกไบต์แม้ข้อมูลตรงกัน ทำให้ git ขึ้น CONFLICT ทุกครั้งที่ sync
+        "svg.hashsalt": "ysc-sorafenib",
     })
 
 
@@ -148,6 +152,31 @@ def label_for(raw: str) -> str:
     if all(ord(ch) < 128 for ch in text):
         return text
     return "stage"
+
+
+def save_fig(fig, path, ext: str) -> None:
+    """
+    บันทึกรูปแบบเดิมทุกไบต์เมื่อข้อมูลไม่เปลี่ยน
+
+    🔴 ทำไมต้องสนใจว่าไบต์เท่าเดิมหรือไม่
+    ------------------------------------------------------------------
+    เคสจริง 1-2 ธ.ค. 2569: ทุกครั้งที่สองเครื่องรัน figures แล้ว sync
+    git ขึ้น CONFLICT ที่ figures/*.svg ครบทุกไฟล์ ทั้งที่ผลเหมือนกันเป๊ะ
+
+        CONFLICT (content): Merge conflict in figures/fig_pareto.svg
+        CONFLICT (content): Merge conflict in figures/fig_scores.svg
+        ... อีกแปดไฟล์
+
+    สาเหตุมีสองอย่าง matplotlib เขียนเวลาที่สร้างไฟล์ลงใน metadata
+    และสุ่มรหัส id ของ clip path ใหม่ทุกโปรเซส
+
+    อันตรายไม่ได้อยู่ที่ต้องแก้ conflict แต่อยู่ที่ผู้ใช้เริ่มชินกับการกด
+    --theirs รวดทุกรอบโดยไม่ดู แล้ววันหนึ่งจะกดทับผลจริงที่ต่างกัน
+    """
+    kwargs = {"format": ext, "bbox_inches": "tight"}
+    if ext == "svg":
+        kwargs["metadata"] = {"Date": None}        # ไม่เขียนเวลาที่สร้าง
+    fig.savefig(path, **kwargs)
 
 
 def assert_renderable(fig) -> None:
@@ -230,6 +259,17 @@ def _font_fallback_files() -> list[str]:
 
     ตัวกันที่เข้มเกินไปแย่กว่าไม่มีเลย เพราะมันบล็อกงานที่ถูกต้อง
     แล้วผู้ใช้จะเริ่มเพิกเฉยต่อคำเตือนทุกอัน รวมถึงอันที่เป็นของจริง
+
+    🔴 ถามเฉพาะฟอนต์ที่ติดตั้งอยู่จริง
+    ------------------------------------------------------------------
+    เคสจริง 2 ธ.ค. 2569: รายการสำรองที่ matplotlib ตั้งมาให้มีชื่อฟอนต์
+    ของ Mac และ Windows รุ่นเก่าปนอยู่ (Lucida Grande, Avant Garde, Lucid)
+    การยิง findfont ไปทุกชื่อทำให้ขึ้น warning 7-9 บรรทัดทุกครั้งที่สร้างรูป
+
+        findfont: Font family ['Bitstream Vera Sans'] not found.
+
+    ไม่เป็นอันตรายเลย แต่ขึ้นปนกับผลจริงตอนกำลังจะไปนำเสนอ
+    ผู้ใช้แยกไม่ออกว่าบรรทัดไหนต้องสนใจ จึงกรองด้วยรายชื่อที่ติดตั้งจริงก่อน
     """
     import matplotlib
     from matplotlib import font_manager
@@ -242,12 +282,14 @@ def _font_fallback_files() -> list[str]:
             names.extend(matplotlib.rcParams.get("font." + family, []))
         else:
             names.append(family)
-    names.append(matplotlib.rcParams["font.family"][0]
-                 if matplotlib.rcParams["font.family"] else "DejaVu Sans")
     names.append("DejaVu Sans")                    # ตัวสำรองสุดท้ายของ matplotlib
+
+    installed = {f.name.lower() for f in font_manager.fontManager.ttflist}
 
     out: list[str] = []
     for name in names:
+        if name in generic or name.lower() not in installed:
+            continue                               # ไม่ยิง findfont จะได้ไม่มี warning
         try:
             path = font_manager.findfont(FontProperties(family=name),
                                          fallback_to_default=True)
@@ -916,7 +958,7 @@ def render(
     out_dir.mkdir(parents=True, exist_ok=True)
     for ext in formats:
         path = out_dir / "fig_{}.{}".format(name, ext)
-        fig.savefig(path, format=ext, bbox_inches="tight")
+        save_fig(fig, path, ext)
         result.written.append(str(path))
     plt.close(fig)
     return result

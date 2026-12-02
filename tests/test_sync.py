@@ -174,3 +174,96 @@ def test_unquoting_handles_escaped_characters():
     assert unquote_git_path('"figures/\\340\\270\\204.md"').startswith("figures/")
     assert unquote_git_path('"a\\"b.txt"') == 'a"b.txt'
     assert unquote_git_path('"tab\\there.txt"') == "tab\there.txt"
+
+
+# ===========================================================================
+# 5. ส่งผลขึ้น GitHub ด้วย ไม่ใช่ดึงลงมาฝ่ายเดียว
+# ===========================================================================
+
+class FakeGit:
+    """
+    จำลอง git แบบจดลำดับคำสั่งที่ถูกเรียก
+
+    returncodes: map จากคำแรก ๆ ของคำสั่ง -> returncode ที่จะคืน
+    """
+
+    def __init__(self, ahead=0, push_rc=0):
+        self.calls: list[tuple[str, ...]] = []
+        self.ahead = ahead
+        self.push_rc = push_rc
+
+    def __call__(self, *args, check=False):
+        import subprocess
+        self.calls.append(args)
+        out, rc = "", 0
+        if args[:2] == ("rev-list", "--count"):
+            out = "{}\n".format(self.ahead)
+        elif args[0] == "push":
+            rc = self.push_rc
+        return subprocess.CompletedProcess(list(args), rc, out, "")
+
+    def words(self):
+        return [a[0] for a in self.calls]
+
+
+def test_nothing_to_push_when_local_matches_github(monkeypatch):
+    """ไม่มีคอมมิตใหม่ ก็ไม่ต้องยิง push ให้เสียเวลาและไม่ต้องขึ้นข้อความ"""
+    from src import sync
+
+    fake = FakeGit(ahead=0)
+    monkeypatch.setattr(sync, "_git", fake)
+
+    assert sync.push_results("origin", "main") == ("nothing", 0)
+    assert "push" not in fake.words()
+
+
+def test_results_are_pushed_when_local_is_ahead(monkeypatch):
+    """
+    🔴 sync ที่ดึงลงมาแต่ไม่ส่งขึ้น ทำให้ผลการทดลองค้างอยู่เครื่องเดียว
+
+    เคสจริง 2 ธ.ค. 2569: scaffold-baseline วัดผลต่างการคงแกนได้ 18.0 จุด
+    sync คอมมิตไฟล์ผลให้ในขั้นที่ 1 แล้วดึงโค้ดใหม่ลงมา แต่ไม่เคย push
+    ผลคือ data/processed/scaffold_baseline.json ไม่เคยขึ้น GitHub เลย
+    และสาขาเครื่องผู้ใช้ก็ห่างจาก origin ขึ้นทุกครั้งที่รัน sync
+    ซึ่งเป็นสาเหตุที่ figures/*.svg ชน conflict ซ้ำ ๆ ทุกรอบ
+    """
+    from src import sync
+
+    fake = FakeGit(ahead=3)
+    monkeypatch.setattr(sync, "_git", fake)
+
+    assert sync.push_results("origin", "main") == ("ok", 3)
+    assert ("push", "origin", "HEAD:main") in fake.calls
+
+
+def test_failed_push_is_reported_but_keeps_the_commits(monkeypatch, capsys):
+    """
+    push ไม่สำเร็จต้องบอกตรง ๆ และต้องบอกว่างานยังอยู่
+
+    ถ้าเงียบ ผู้ใช้จะคิดว่าผลขึ้น GitHub แล้ว ทั้งที่ยังอยู่เครื่องเดียว
+    """
+    from src import sync
+
+    fake = FakeGit(ahead=2, push_rc=1)
+    monkeypatch.setattr(sync, "_git", fake)
+
+    assert sync.push_results("origin", "main") == ("failed", 2)
+
+
+def test_push_happens_after_pull_so_the_merge_goes_up(monkeypatch):
+    """
+    🔴 ลำดับต้องเป็น commit -> pull -> push
+
+    ถ้า push ก่อน pull จะถูก GitHub ปฏิเสธเพราะสาขาตามหลังอยู่
+    """
+    from src import sync
+
+    fake = FakeGit(ahead=1)
+    monkeypatch.setattr(sync, "_git", fake)
+    monkeypatch.setattr(sync, "stage_results", lambda: True)
+
+    sync.main(["--skip-doctor"])
+
+    words = fake.words()
+    assert "pull" in words and "push" in words
+    assert words.index("pull") < words.index("push")
