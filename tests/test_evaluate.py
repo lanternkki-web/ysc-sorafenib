@@ -398,3 +398,100 @@ def test_overlap_larger_than_k_is_refused():
 
     with pytest.raises(SetupError):
         kuncheva_index(11, k=10, n=100)
+
+
+# ===========================================================================
+# 🔴 Recall ต้องไม่เกิน 100%
+# ===========================================================================
+
+def test_recall_never_exceeds_one_when_ids_repeat():
+    """
+    🔴 เคสจริง 2 ธ.ค. 2569: ช่วงความเชื่อมั่นของ Recall@10 ขึ้นเป็น [12%, 120%]
+
+    bootstrap สุ่มแบบคืนที่ แถวเดียวกันจึงโผล่ซ้ำได้ในกลุ่มที่สุ่มมา
+    ตัว "สารที่ดีจริง" ถูกยุบตัวซ้ำด้วย set() แต่ตัวนับที่หยิบติดไม่ได้ยุบ
+    สารตัวเดียวที่โผล่สามครั้งจึงถูกนับเป็นสามตัว แล้วหารด้วยจำนวนที่น้อยกว่า
+
+    ค่าที่เกิน 100% เป็นไปไม่ได้ในนิยามของ recall ถ้าปล่อยไว้ ช่วงความเชื่อมั่น
+    ในเล่มจะมีตัวเลขที่กรรมการเห็นปุ๊บก็รู้ทันทีว่าคำนวณผิด
+    """
+    from src.evaluate import recall_at_k
+
+    ranked = ["A", "A", "A", "B"]          # A โผล่สามครั้ง
+    truth = ["A", "A", "C"]                # ยุบแล้วเหลือ A, C
+    got = recall_at_k(ranked, truth, k=3)
+
+    assert got <= 1.0, "recall ได้ {:.0%} ซึ่งเกิน 100%".format(got)
+    assert got == pytest.approx(0.5), "ควรนับ A เป็นตัวเดียว จาก 2 ตัวที่ดีจริง"
+
+
+def test_recall_counts_distinct_molecules():
+    from src.evaluate import recall_at_k
+
+    assert recall_at_k(["A", "B", "C"], ["A", "B"], k=3) == pytest.approx(1.0)
+    assert recall_at_k(["X", "Y"], ["A", "B"], k=2) == pytest.approx(0.0)
+
+
+# ===========================================================================
+# 🔴 การประเมินด้วยเกณฑ์ภายนอก ต้องรวมวิธีของเราด้วย
+# ===========================================================================
+
+def _val_rows(n: int = 40):
+    """ชุดตรวจปลอม ที่คะแนน docking กับฤทธิ์จริงสัมพันธ์กันบางส่วน"""
+    import numpy as np
+    rng = np.random.default_rng(0)
+    out = []
+    for i in range(n):
+        craf = float(rng.uniform(0, 100))
+        vegfr2 = float(rng.uniform(0, 100))
+        out.append({
+            "inchikey": "KEY{:03d}".format(i),
+            "smiles": "c1ccc(NC(=O)Nc2ccccc2)cc1" if i % 2 else "c1ccccc1",
+            "percentile_craf": craf,
+            "percentile_vegfr2": vegfr2,
+            "rspi": craf - vegfr2,
+            "delta_pIC50": 0.03 * (craf - vegfr2) + float(rng.normal(0, 1)),
+            "strict": True,
+        })
+    return out
+
+
+def test_recall_covers_our_method_and_all_five_baselines():
+    """
+    🔴 เกณฑ์ภายนอกคือที่เดียวที่ตัดสินได้ว่าวิธีไหนดีกว่า
+
+    ตอนที่ 9 ใช้เกณฑ์ที่วิธีเรานิยามเอง จึงตัดสินไม่ได้
+    ถ้าตอนที่ 10 ไม่มีวิธีเราอยู่ในตาราง ก็แปลว่าทั้งโครงงานไม่เคยวัด
+    วิธีของตัวเองด้วยเกณฑ์ที่เป็นกลางเลยสักครั้ง
+
+    เคสจริง 2 ธ.ค. 2569: ตาราง Recall@K มีแต่ rspi_only, craf_only,
+    vegfr2_only และ weighted_sum — ขาดทั้ง pareto, tanimoto และ
+    constraint_only ซึ่งข้อเสนอกำหนดไว้
+    """
+    from src.db import load_config
+    from src.evaluate import evaluate_recall
+
+    config = load_config("config/config.yaml")
+    got = evaluate_recall(_val_rows(), config, strict_only=True,
+                          sora_craf=50.0, sora_vegfr2=50.0)
+
+    for need in ("pareto", "tanimoto", "constraint_only",
+                 "rspi_only", "craf_only", "random"):
+        assert need in got, "ตาราง Recall@K ขาดวิธี {}".format(need)
+
+
+def test_every_recall_value_is_a_valid_proportion():
+    """ค่าและขอบของช่วงต้องอยู่ระหว่าง 0 ถึง 1 ทุกตัว"""
+    from src.db import load_config
+    from src.evaluate import evaluate_recall
+
+    config = load_config("config/config.yaml")
+    got = evaluate_recall(_val_rows(), config, strict_only=True,
+                          sora_craf=50.0, sora_vegfr2=50.0)
+
+    for method, by_k in got.items():
+        for k, iv in by_k.items():
+            for name, v in (("value", iv.value), ("lo", iv.lo), ("hi", iv.hi)):
+                assert 0.0 <= v <= 1.0, (
+                    "{} K={} {} = {:.3f} ออกนอกช่วง 0 ถึง 1"
+                    .format(method, k, name, v))

@@ -153,11 +153,22 @@ def recall_at_k(
 
     หารด้วยจำนวนสารที่ดีจริงทั้งหมด ไม่ใช่หารด้วย K
     เพราะถ้าหารด้วย K วิธีที่เลือกน้อยจะได้เปรียบโดยอัตโนมัติ
+
+    🔴 นับสารที่ไม่ซ้ำกัน ไม่ใช่นับแถว
+    ------------------------------------------------------------------
+    เคสจริง 2 ธ.ค. 2569: ช่วงความเชื่อมั่นของ Recall@10 ขึ้นเป็น [12%, 120%]
+
+    bootstrap สุ่มแบบคืนที่ แถวเดียวกันจึงโผล่ซ้ำได้ในกลุ่มที่สุ่มมา
+    ตัวหารถูกยุบตัวซ้ำด้วย set() แต่ตัวเศษนับทีละแถว สารตัวเดียวที่โผล่
+    สามครั้งจึงถูกนับเป็นสามตัว แล้วหารด้วยจำนวนที่น้อยกว่า ผลเลยเกิน 100%
+
+    ค่าที่เกิน 100% เป็นไปไม่ได้ในนิยามของ recall ถ้าปล่อยไว้ ช่วงความเชื่อมั่น
+    ในเล่มจะมีตัวเลขที่กรรมการเห็นปุ๊บก็รู้ทันทีว่าคำนวณผิด
     """
     truth = set(true_ids)
     if not truth:
         return float("nan")
-    hit = sum(1 for i in ranked_ids[:k] if i in truth)
+    hit = len(set(ranked_ids[:k]) & truth)
     return hit / len(truth)
 
 
@@ -345,10 +356,22 @@ def load_scored_validation(
     pct_vegfr2 = to_percentiles(
         [by_key_vegfr2[r["inchikey"]] for r in usable], ref_vegfr2)
 
+    # smiles จำเป็นสำหรับวิธีพื้นฐาน tanimoto ซึ่งไม่ใช้คะแนน docking เลย
+    # ถ้าไม่มี วิธีนั้นจะหายไปจากตารางเปรียบเทียบโดยไม่มีอะไรฟ้อง
+    keys = [r["inchikey"] for r in usable]
+    smiles_by_key: dict[str, str] = {}
+    if keys:
+        marks = ",".join("?" * len(keys))
+        for row in db.conn.execute(
+                "SELECT inchikey, smiles FROM structures "
+                "WHERE inchikey IN ({})".format(marks), keys):
+            smiles_by_key.setdefault(row["inchikey"], row["smiles"])
+
     out = []
     for i, r in enumerate(usable):
         out.append({
             **r,
+            "smiles": smiles_by_key.get(r["inchikey"], ""),
             "affinity_craf": by_key_craf[r["inchikey"]],
             "affinity_vegfr2": by_key_vegfr2[r["inchikey"]],
             "percentile_craf": pct_craf[i],
@@ -393,9 +416,80 @@ def evaluate_hypothesis(
             len(use))
 
 
+def _order_by_score(score):
+    """แปลงฟังก์ชันให้คะแนน เป็นฟังก์ชันที่คืนลำดับของ inchikey"""
+    def ranker(sample, rng):
+        order = sorted(sample, key=lambda r: (-score(r), str(r["inchikey"])))
+        return [r["inchikey"] for r in order]
+    return ranker
+
+
+def _order_pareto(sora_craf: float, sora_vegfr2: float):
+    """
+    ลำดับของวิธีเรา — ต้องเหมือนกับที่ rank_results ใช้จัดตารางอันดับ
+
+    ตัวที่ผ่านเงื่อนไขขึ้นก่อน เรียงตามชั้น Pareto แล้ว crowding
+    ตัวที่ไม่ผ่านต่อท้าย เรียงตาม RSPI พร้อมตัวตัดสินเสมอ
+    """
+    from .rank import rank_molecules, rspi_ordered
+
+    def ranker(sample, rng):
+        mols = rank_molecules([float(r["percentile_craf"]) for r in sample],
+                              [float(r["percentile_vegfr2"]) for r in sample],
+                              sora_craf, sora_vegfr2)
+        order = sorted(
+            range(len(sample)),
+            key=lambda i: (mols[i].front_rank == 0, mols[i].front_rank,
+                           -mols[i].crowding,
+                           -rspi_ordered(mols[i].percentile_craf,
+                                         mols[i].percentile_vegfr2)))
+        return [str(sample[i]["inchikey"]) for i in order]
+    return ranker
+
+
+def _order_constraint_only(sora_craf: float, sora_vegfr2: float):
+    """
+    กรองด้วยเงื่อนไขอย่างเดียว แล้วสุ่มลำดับในแต่ละกลุ่ม
+
+    🔴 ห้ามเรียงตามลำดับของวิธีเรา ไม่งั้นผลจะเท่ากันเสมอแล้วสรุปอะไรไม่ได้
+    วิธีนี้มีไว้แยกผลของการกรองด้วยเงื่อนไข ออกจากผลของการจัดอันดับ Pareto
+    """
+    from .rank import passes_constraints
+
+    def ranker(sample, rng):
+        ok, no = [], []
+        for r in sample:
+            target = ok if passes_constraints(
+                float(r["percentile_craf"]), float(r["percentile_vegfr2"]),
+                sora_craf, sora_vegfr2) else no
+            target.append(str(r["inchikey"]))
+        rng.shuffle(ok)
+        rng.shuffle(no)
+        return ok + no
+    return ranker
+
+
+def _order_tanimoto(config: Mapping[str, Any]):
+    """
+    ความคล้ายกับซอราเฟนิบ — ไม่ใช้คะแนน docking เลย
+
+    ใช้ add_tanimoto ตัวเดียวกับตอนที่ 9 เพื่อให้ลายนิ้วมือและรัศมี
+    เป็นชุดเดียวกันทั้งโครงงาน ถ้าคำนวณเองที่นี่อีกชุด ตัวเลขสองตอน
+    จะเทียบกันไม่ได้โดยไม่มีอะไรฟ้อง
+    """
+    from .baselines import add_tanimoto
+
+    def ranker(sample, rng):
+        rows = add_tanimoto(sample, config)
+        rows.sort(key=lambda r: (-float(r["tanimoto"]), str(r["inchikey"])))
+        return [str(r["inchikey"]) for r in rows]
+    return ranker
+
+
 def evaluate_recall(
     scored: Sequence[Mapping[str, Any]], config: Mapping[str, Any],
     strict_only: bool = True,
+    sora_craf: float | None = None, sora_vegfr2: float | None = None,
 ) -> dict[str, dict[int, Interval]]:
     """
     Recall@K ของแต่ละวิธี บนชุดที่รู้ฤทธิ์จริง
@@ -414,29 +508,44 @@ def evaluate_recall(
     if not use:
         return {}
 
-    scorers: dict[str, Callable[[Mapping[str, Any]], float]] = {
-        "rspi_only": lambda r: float(r["rspi"]),
-        "craf_only": lambda r: float(r["percentile_craf"]),
-        "vegfr2_only": lambda r: -float(r["percentile_vegfr2"]),
+    rankers: dict[str, Any] = {
+        "rspi_only": _order_by_score(lambda r: float(r["rspi"])),
+        "craf_only": _order_by_score(lambda r: float(r["percentile_craf"])),
+        "vegfr2_only": _order_by_score(
+            lambda r: -float(r["percentile_vegfr2"])),
     }
+
+    # 🔴 วิธีของเราและอีกสองวิธีพื้นฐาน ต้องอยู่ในตารางนี้ด้วย
+    # ตอนที่ 9 ใช้เกณฑ์ที่วิธีเรานิยามเอง จึงตัดสินไม่ได้ ที่นี่คือที่เดียว
+    # ที่ตัดสินด้วยเกณฑ์เป็นกลาง ถ้าไม่มีวิธีเราอยู่ ก็แปลว่าทั้งโครงงาน
+    # ไม่เคยวัดวิธีของตัวเองด้วยเกณฑ์ที่ไม่ได้นิยามเองเลยสักครั้ง
+    if sora_craf is not None and sora_vegfr2 is not None:
+        rankers["pareto"] = _order_pareto(sora_craf, sora_vegfr2)
+        rankers["constraint_only"] = _order_constraint_only(
+            sora_craf, sora_vegfr2)
+    if any(r.get("smiles") for r in use):
+        rankers["tanimoto"] = _order_tanimoto(config)
+
     for w in weights:
-        scorers["weighted_w{:g}".format(w)] = (
+        rankers["weighted_w{:g}".format(w)] = _order_by_score(
             lambda r, w=w: w * float(r["percentile_craf"])
             + (1.0 - w) * (100.0 - float(r["percentile_vegfr2"])))
 
     out: dict[str, dict[int, Interval]] = {}
-    for name, score in scorers.items():
+    for name, ranker in rankers.items():
         out[name] = {}
         for k in k_values:
             if k >= len(use):
                 continue
             n_true = k
 
-            def statistic(sample, score=score, k=k, n_true=n_true):
+            def statistic(sample, ranker=ranker, k=k, n_true=n_true,
+                          name=name):
+                import random as _random
                 truth = true_selective(sample, n_true)
-                order = sorted(sample, key=lambda r: (-score(r),
-                                                      str(r["inchikey"])))
-                return recall_at_k([r["inchikey"] for r in order], truth, k)
+                # 🔴 สุ่มด้วย seed ที่ผูกกับวิธีและ K เพื่อให้ผลซ้ำได้เสมอ
+                rng = _random.Random("{}|{}|{}".format(name, k, seed))
+                return recall_at_k(ranker(sample, rng), truth, k)
 
             out[name][k] = bootstrap_ci(use, statistic, rounds, seed + k)
 
@@ -663,7 +772,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             scored, config, strict_only)
         report.spearman_rspi = rspi_iv
         report.spearman_craf_only = craf_iv
-        report.recall = evaluate_recall(scored, config, strict_only)
+        # เปอร์เซ็นไทล์ของซอราเฟนิบ จำเป็นสำหรับวิธีเราและ constraint_only
+        from .rank_results import build_ranking
+        _rows, rank_rep = build_ranking(db, config)
+        report.recall = evaluate_recall(
+            scored, config, strict_only,
+            sora_craf=rank_rep.sorafenib_percentile_craf,
+            sora_vegfr2=rank_rep.sorafenib_percentile_vegfr2)
 
         if not args.skip_crr:
             report.crr, report.notes = evaluate_crr(db, config)
