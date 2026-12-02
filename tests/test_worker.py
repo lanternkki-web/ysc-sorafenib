@@ -504,3 +504,54 @@ def test_worker_without_source_does_not_filter(make_db, base_config):
     worker.run(max_jobs=1, verbose=False)
 
     assert seen and seen[0].get("source") is None
+
+
+# ===========================================================================
+# เข้าคิวเฉพาะโมเลกุลที่ผ่านเกณฑ์ — สำหรับตัวชี้วัดเสริม
+# ===========================================================================
+
+def _ranking_csv(path, passing_ids, all_ids):
+    import csv
+    with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.writer(fh)
+        w.writerow(["rank", "molecule_id", "passes"])
+        for i, mid in enumerate(all_ids, start=1):
+            w.writerow([i, mid, 1 if mid in passing_ids else 0])
+    return path
+
+
+def test_passing_ids_reads_only_the_molecules_that_pass(tmp_path):
+    """
+    ตัวชี้วัดเสริมอย่าง B-RAF ไม่ได้อยู่ในเกณฑ์คัดเลือก จึงไม่จำเป็นต้อง
+    รู้ค่าของโมเลกุลที่ไม่ผ่านเกณฑ์อยู่แล้ว การ dock ทั้งไลบรารีจึงเปลือง
+    เวลาเครื่องไปกับตัวเลขที่ไม่ได้ใช้ (3,970 งาน เทียบ 825 งาน)
+    """
+    from src.worker import passing_molecule_ids
+
+    p = _ranking_csv(tmp_path / "ranking.csv", {2, 5}, [1, 2, 3, 4, 5])
+    assert passing_molecule_ids(p) == {2, 5}
+
+
+def test_a_ranking_with_nobody_passing_is_refused(tmp_path):
+    """
+    🔴 ถ้าไม่มีใครผ่านเกณฑ์ ต้องล้ม ไม่ใช่เข้าคิวศูนย์งานเงียบ ๆ
+
+    การขึ้นว่า "สร้างงานใหม่ 0 งาน" แยกไม่ออกจาก "งานมีอยู่แล้วครบ"
+    ผู้ใช้จะรัน dock ต่อแล้วรอเก้อ โดยไม่รู้ว่าไม่มีอะไรให้รันเลย
+    """
+    from src.errors import SetupError
+    from src.worker import passing_molecule_ids
+
+    p = _ranking_csv(tmp_path / "ranking.csv", set(), [1, 2, 3])
+    with pytest.raises(SetupError) as exc:
+        passing_molecule_ids(p)
+    assert "rank" in str(exc.value)
+
+
+def test_a_missing_ranking_names_the_command(tmp_path):
+    from src.errors import SetupError
+    from src.worker import passing_molecule_ids
+
+    with pytest.raises(SetupError) as exc:
+        passing_molecule_ids(tmp_path / "ไม่มี.csv")
+    assert "rank" in str(exc.value)

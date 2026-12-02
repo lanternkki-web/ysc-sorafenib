@@ -71,6 +71,49 @@ class WorkerStats:
 # การสร้างคิวงาน
 # ===========================================================================
 
+DEFAULT_RANKING = "data/processed/ranking.csv"
+
+
+def passing_molecule_ids(path=DEFAULT_RANKING) -> set[int]:
+    """
+    molecule_id ของโมเลกุลที่ผ่านเกณฑ์เทียบซอราเฟนิบทั้งสองข้อ
+
+    ใช้สำหรับเป้าหมายที่เป็น **ตัวชี้วัดเสริม** อย่าง B-RAF ซึ่งข้อเสนอ
+    6.3 ข้อ 6 และ 8 กำหนดให้รายงาน แต่ไม่ได้อยู่ในเกณฑ์คัดเลือก
+    จึงไม่จำเป็นต้องรู้ค่าของโมเลกุลที่ไม่ผ่านเกณฑ์อยู่แล้ว
+
+        ทั้งไลบรารี            3,970 งาน  ~130 CPU-hours
+        เฉพาะตัวที่ผ่านเกณฑ์     825 งาน   ~27 CPU-hours
+
+    🔴 ถ้าไม่มีใครผ่านเกณฑ์ ต้องล้ม ไม่ใช่เข้าคิวศูนย์งานเงียบ ๆ
+    ------------------------------------------------------------------
+    ข้อความ "สร้างงานใหม่ 0 งาน" แยกไม่ออกจาก "งานมีอยู่แล้วครบ"
+    ผู้ใช้จะรัน dock ต่อแล้วรอเก้อ โดยไม่รู้ว่าไม่มีอะไรให้รันเลย
+    """
+    import csv
+
+    from .errors import SetupError
+
+    path = Path(path)
+    if not path.exists():
+        raise SetupError(
+            "ไม่พบตารางอันดับ: {}\n"
+            "  ต้องรันก่อน: python -m src.cli rank".format(path))
+
+    ids: set[int] = set()
+    with open(path, encoding="utf-8-sig", newline="") as fh:
+        for row in csv.DictReader(fh):
+            if str(row.get("passes", "0")).strip() in {"1", "True", "true"}:
+                ids.add(int(row["molecule_id"]))
+
+    if not ids:
+        raise SetupError(
+            "ไม่มีโมเลกุลที่ผ่านเกณฑ์เลยใน {}\n"
+            "  จึงไม่มีอะไรให้เข้าคิว ตรวจผลของ: python -m src.cli rank"
+            .format(path))
+    return ids
+
+
 def enqueue_all(
     db: Database,
     config: Mapping[str, Any],
@@ -78,6 +121,7 @@ def enqueue_all(
     structure_set: int | None = 1,
     al_round: int = 0,
     selected_by: str = "full_library",
+    only_molecule_ids: set[int] | None = None,
 ) -> dict[str, int]:
     """
     สร้างงาน docking สำหรับทุก structure x ทุก receptor ที่เลือก
@@ -129,15 +173,20 @@ def enqueue_all(
     #
     # ทำเป็นกฎตายตัวเพราะถ้าปล่อยให้เป็นหน้าที่ของผู้ใช้ที่ต้องจำ
     # ความผิดพลาดนี้จะกลับมาทุกครั้งที่มีคนรัน enqueue ซ้ำ
-    structures = db.conn.execute(
-        """
+    sql = """
         SELECT st.id AS id
           FROM structures st
           JOIN molecules m ON m.id = st.molecule_id
-         WHERE m.source IS NULL OR m.source != 'reference'
-         ORDER BY st.id
-        """
-    ).fetchall()
+         WHERE (m.source IS NULL OR m.source != 'reference')
+    """
+    params: list[Any] = []
+    if only_molecule_ids is not None:
+        wanted = sorted(int(i) for i in only_molecule_ids)
+        sql += " AND m.id IN ({})".format(",".join("?" * len(wanted)))
+        params.extend(wanted)
+    sql += " ORDER BY st.id"
+
+    structures = db.conn.execute(sql, params).fetchall()
     if not structures:
         raise ValueError("ไม่มี structure ในฐานข้อมูล — รัน src.generate ก่อน")
 
@@ -438,6 +487,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_enq.add_argument("--set", type=int, default=1,
                        help="ชุดโครงสร้าง (1 = ชุดหลักที่ใช้คัดเลือก)")
     p_enq.add_argument("--receptors", nargs="*")
+    p_enq.add_argument(
+        "--only-passing", action="store_true",
+        help="เข้าคิวเฉพาะโมเลกุลที่ผ่านเกณฑ์เทียบซอราเฟนิบ "
+             "ใช้กับเป้าหมายที่เป็นตัวชี้วัดเสริมอย่าง B-RAF "
+             "(825 งาน แทนที่จะเป็น 3,970 งาน)")
+    p_enq.add_argument("--ranking", default=DEFAULT_RANKING,
+                       help="ตารางอันดับที่ใช้อ่านว่าใครผ่านเกณฑ์")
 
     p_run = sub.add_parser("run", help="เริ่มทำงานในคิว")
     p_run.add_argument("--config", default="config/config.yaml")
@@ -461,9 +517,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     db.init_schema()
 
     if args.command == "enqueue":
+        only_ids = None
+        selected_by = "full_library"
+        if args.only_passing:
+            from .errors import SetupError
+            try:
+                only_ids = passing_molecule_ids(args.ranking)
+            except SetupError as exc:
+                print("ยังทำขั้นตอนนี้ไม่ได้\n{}".format(exc), file=sys.stderr)
+                return 1
+            selected_by = "passing_only"
+            print("เข้าคิวเฉพาะโมเลกุลที่ผ่านเกณฑ์ {:,} ตัว"
+                  .format(len(only_ids)))
+
         print("กำลังสร้างคิวงาน docking ...")
         info = enqueue_all(db, config, receptor_names=args.receptors,
-                           structure_set=args.set)
+                           structure_set=args.set, selected_by=selected_by,
+                           only_molecule_ids=only_ids)
         print()
         for k, v in info.items():
             print("  {:<24} {:>8,}".format(k, v))
