@@ -210,17 +210,22 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     _say("\n[2/4] ดึงโค้ดใหม่")
     pull = _git("pull", "--no-rebase", "--no-edit", args.remote, args.branch)
-    _say(pull.stdout.rstrip() or pull.stderr.rstrip())
+    said_by_git = (pull.stdout.rstrip() or pull.stderr.rstrip())
+    if pull.returncode == 0:
+        _say(said_by_git)
 
     if pull.returncode != 0:
         paths = conflicted_paths()
         if not paths:
+            _say(said_by_git)
             _say("\n[หยุด] ดึงไม่สำเร็จ และไม่ใช่เพราะ conflict")
             _say("       ส่งข้อความทั้งหมดนี้มาถาม")
             return 1
 
         auto, stop = classify_conflicts(paths)
         if stop:
+            # 🔴 พอถึงเวลาที่ต้องให้คนตัดสินใจ การซ่อนข้อมูลคือการทำให้ตัดสินใจผิด
+            _say(said_by_git)
             _say("\n[หยุด] มี conflict ที่ไม่ใช่ไฟล์ผล ต้องให้คนดูก่อน")
             for p in stop:
                 _say("       {}".format(unquote_git_path(p)))
@@ -228,7 +233,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             _say("       แล้วส่งข้อความทั้งหมดนี้มาถาม อย่าเพิ่งแก้เอง")
             return 1
 
-        _say("\n       conflict อยู่แค่ในไฟล์ผล แก้ให้เองโดยเอาฝั่งที่ดึงมา")
+        # 🔴 คำว่า CONFLICT ควรแปลว่า "หยุด มาดูหน่อย"
+        # ถ้ามันขึ้นเต็มจอทุกครั้งที่ทุกอย่างปกติ ความหมายนั้นจะหายไป
+        # แล้ววันที่ conflict จริงโผล่มา จะไม่มีใครทันเห็น
+        _say("      ไฟล์ผล {} ไฟล์ต่างกัน เอาฝั่งที่ดึงมาจาก GitHub"
+             .format(len(auto)))
         for p in auto:
             real = unquote_git_path(p)
             _git("checkout", "--theirs", "--", real)
