@@ -247,3 +247,59 @@ def test_an_explicit_path_is_used_as_given(base_config, monkeypatch, tmp_path):
     mod.generate_unconstrained(cfg, crem_db=given, max_replacements=3)
 
     assert seen["db_name"] == str(given)
+
+
+# ===========================================================================
+# 5. บอกตรง ๆ ว่าคอลัมน์ไหนเทียบกันไม่ได้
+# ===========================================================================
+
+def test_report_warns_that_the_filter_column_is_circular_when_prefiltered(base_config):
+    """
+    🔴 ต้องกำกับว่าคอลัมน์ตัวกรองเทียบกันไม่ได้ เมื่อฝั่งคุมแกนโหลดจาก
+       ไลบรารีที่ถูกกรองมาแล้ว
+
+    เคสจริง 1 ธ.ค. 2569: ผลที่ได้คือ
+
+        คุมแกน (วิธีเรา)   100.0% ยังมีแกน   100.0% ผ่านตัวกรองเคมี
+        ไม่คุมแกน           82.0% ยังมีแกน    89.0% ผ่านตัวกรองเคมี
+
+    ตัวเลข 100% ของคอลัมน์ขวาไม่ใช่ผล แต่เป็นการวนกลับไปหาตัวเอง เพราะ
+    library_filtered.csv คือไลบรารีที่ผ่านตัวกรองมาแล้ว ตามตาราง funnel
+    ที่ตัดออก 0 ตัวทุกชั้น
+
+    ถ้าไม่กำกับไว้ จะกลายเป็นการอ้างว่า "การคุมแกนทำให้ผ่านตัวกรอง 100%"
+    ซึ่งไม่จริง และกรรมการสายสถิติจับได้ทันที
+
+    ส่วนคอลัมน์ "ยังมีแกน" เทียบกันได้ เพราะนั่นคือสิ่งที่กำลังวัด
+    """
+    from src.scaffold_baseline import compare_libraries
+
+    rep = compare_libraries(constrained=[SORAFENIB], unconstrained=[SORAFENIB],
+                            config=base_config, constrained_prefiltered=True)
+    text = rep.summary()
+    assert "เทียบกันไม่ได้" in text or "วนกลับ" in text, text
+    assert rep.constrained_prefiltered is True
+
+
+def test_no_warning_when_both_sides_are_freshly_generated(base_config):
+    """สร้างใหม่ทั้งสองฝั่ง คอลัมน์ตัวกรองเทียบกันได้ ไม่ต้องเตือน"""
+    from src.scaffold_baseline import compare_libraries
+
+    rep = compare_libraries(constrained=[SORAFENIB], unconstrained=[SORAFENIB],
+                            config=base_config, constrained_prefiltered=False)
+    assert "เทียบกันไม่ได้" not in rep.summary()
+
+
+def test_scaffold_column_is_always_comparable(base_config):
+    """
+    คอลัมน์การคงแกนต้องรายงานผลต่างเสมอ ไม่ว่าจะกรองมาก่อนหรือไม่
+
+    เพราะการคงแกนคือสิ่งที่การทดลองนี้วัด และฝั่งคุมแกนได้ 100%
+    เพราะ CReM ถูกสั่งห้ามแตะแกน ซึ่งเป็นผลของการออกแบบที่ตั้งใจ
+    """
+    from src.scaffold_baseline import compare_libraries
+
+    rep = compare_libraries(constrained=[SORAFENIB], unconstrained=["CCO"],
+                            config=base_config, constrained_prefiltered=True)
+    assert rep.retention_gap == pytest.approx(1.0)
+    assert "ผลต่างของการคงแกน" in rep.summary()

@@ -197,6 +197,8 @@ class SideReport:
 class BaselineReport:
     constrained: SideReport
     unconstrained: SideReport
+    # ฝั่งคุมแกนโหลดมาจากไลบรารีที่ผ่านตัวกรองมาแล้วหรือไม่
+    constrained_prefiltered: bool = False
 
     @property
     def retention_gap(self) -> float:
@@ -214,6 +216,13 @@ class BaselineReport:
                            (self.unconstrained, "ไม่คุมแกน")):
             L.append("  {:<22}{:>10,}{:>15.1%}{:>18.1%}".format(
                 name, side.n, side.scaffold_fraction, side.filter_fraction))
+
+        if self.constrained_prefiltered:
+            L += ["",
+                  "  🔴 คอลัมน์ 'ผ่านตัวกรองเคมี' เทียบกันไม่ได้",
+                  "     ฝั่งคุมแกนโหลดจากไลบรารีที่ผ่านตัวกรองมาแล้ว ตัวเลข 100%",
+                  "     จึงเป็นการวนกลับไปหาตัวเอง ไม่ใช่ผลการทดลอง",
+                  "     ให้รายงานเฉพาะคอลัมน์ 'ยังมีแกน' ซึ่งคือสิ่งที่วัดจริง"]
 
         L += ["", "  {:<22}{:>41.1%}".format("ผลต่างของการคงแกน", self.retention_gap)]
         if self.retention_gap > 0:
@@ -252,6 +261,7 @@ def compare_libraries(
     constrained: Sequence[str],
     unconstrained: Sequence[str],
     config: Mapping[str, Any],
+    constrained_prefiltered: bool = False,
 ) -> BaselineReport:
     """เทียบสองไลบรารีด้วยการคงแกนและการผ่านตัวกรอง"""
     if not constrained and not unconstrained:
@@ -264,7 +274,8 @@ def compare_libraries(
         kept, total = scaffold_retention(lst, config)
         out.append(SideReport(label=label, n=total, scaffold_kept=kept,
                               passed_filters=_passes_filters(lst, config)))
-    return BaselineReport(constrained=out[0], unconstrained=out[1])
+    return BaselineReport(constrained=out[0], unconstrained=out[1],
+                          constrained_prefiltered=constrained_prefiltered)
 
 
 # ===========================================================================
@@ -290,8 +301,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     config = load_config(args.config)
 
+    prefiltered = False
     lib = Path(args.library)
     if lib.exists():
+        prefiltered = True            # ไลบรารีที่เก็บไว้คือฝั่งที่ผ่านตัวกรองแล้ว
         rows = read_library_csv(lib)
         key = "smiles" if rows and "smiles" in rows[0] else list(rows[0])[0]
         constrained = [r[key] for r in rows]
@@ -306,7 +319,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     unconstrained = generate_unconstrained(
         config, crem_db=args.crem_db, max_replacements=args.n)
 
-    rep = compare_libraries(constrained, unconstrained, config)
+    rep = compare_libraries(constrained, unconstrained, config,
+                            constrained_prefiltered=prefiltered)
 
     print("=" * 74)
     print(rep.summary())
@@ -318,6 +332,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "constrained": asdict(rep.constrained),
         "unconstrained": asdict(rep.unconstrained),
         "retention_gap": rep.retention_gap,
+        "constrained_prefiltered": rep.constrained_prefiltered,
         "scaffold_smarts": config["chemistry"]["scaffold"]["smarts"],
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print("\nเขียนผลแล้ว -> {}".format(out))
