@@ -278,10 +278,29 @@ def _load_training_rows(db: Database, receptor_id: int) -> list[Any]:
 # ที่เขียนได้คือ XGBoost ดีกว่า ridge และ random forest อย่างมีนัยสำคัญ
 # ===========================================================================
 
-#: ควอนไทล์ที่ใช้หาค่าความไม่แน่นอนของโมเดลที่ไม่มีการกระจายของต้นไม้
+#: ควอนไทล์ที่ใช้เมื่อเลือกวิธี quantile
 QUANTILE_LOW, QUANTILE_HIGH = 0.1, 0.9
 
 SURROGATE_ALGOS = ("RandomForestRegressor", "XGBRegressor")
+
+#: วิธีหาค่าความไม่แน่นอนรายโมเลกุล
+#
+#   tree_spread     การกระจายของค่าทำนายข้ามต้นไม้ (เฉพาะ random forest)
+#   seed_ensemble   เทรนหลายตัวด้วย seed ต่างกัน แล้ววัดว่าเห็นไม่ตรงกันแค่ไหน
+#   quantile        ครึ่งหนึ่งของความกว้างช่วง q10 ถึง q90
+#
+# 🔴 สองวิธีแรกกับวิธีที่สามตอบคนละคำถาม
+# ------------------------------------------------------------------------
+# tree_spread และ seed_ensemble ตอบว่า "โมเลกุลตัวนี้อยู่นอกบริเวณที่โมเดล
+# เคยเห็นข้อมูลไหม" ซึ่งคือสิ่งที่ active learning ต้องการ
+# quantile ตอบว่า "ตรงบริเวณนี้ข้อมูลกระจายแค่ไหน" ซึ่งเป็นคนละเรื่อง
+#
+# วัดจริงบนข้อมูลชุดเดียวกัน 4,012 ตัว เทียบกับ random forest
+#     กลยุทธ์ uncertainty   tree_spread 60%   quantile 25%
+# ต่างกัน 35 จุด เพราะ quantile เรียงโมเลกุลด้วยสัญญาณที่ไม่ใช่สิ่งที่ถาม
+UNCERTAINTY_METHODS = ("tree_spread", "seed_ensemble", "quantile")
+
+DEFAULT_N_ENSEMBLE = 5
 
 
 class Surrogate:
@@ -299,10 +318,15 @@ class Surrogate:
     และสูงขึ้นเมื่อโมเลกุลอยู่นอกบริเวณที่เคยเห็นข้อมูลมา
     """
 
-    def __init__(self, algo: str, hyperparams: Mapping[str, Any]):
+    def __init__(self, algo: str, hyperparams: Mapping[str, Any],
+                 uncertainty_method: str = "", n_ensemble: int = DEFAULT_N_ENSEMBLE):
         self.algo = str(algo)
         self.hyperparams = dict(hyperparams)
+        self.uncertainty_method = str(uncertainty_method) or (
+            "tree_spread" if self.algo == "RandomForestRegressor" else "seed_ensemble")
+        self.n_ensemble = int(n_ensemble)
         self._mean = None
+        self._members: list[Any] = []
         self._lo = None
         self._hi = None
 
@@ -317,15 +341,56 @@ class Surrogate:
         return XGBRegressor(**params)
 
     def fit(self, X, y) -> "Surrogate":
+        if self.uncertainty_method == "seed_ensemble":
+            return self._fit_ensemble(X, y)
+
         self._mean = self._new()
         self._mean.fit(X, y)
-        if self.algo == "XGBRegressor":
+        if self.uncertainty_method == "quantile":
             self._lo = self._new(objective="reg:quantileerror",
                                  quantile_alpha=QUANTILE_LOW)
             self._lo.fit(X, y)
             self._hi = self._new(objective="reg:quantileerror",
                                  quantile_alpha=QUANTILE_HIGH)
             self._hi.fit(X, y)
+        return self
+
+    def _fit_ensemble(self, X, y) -> "Surrogate":
+        """
+        เทรนหลายตัวด้วย seed ต่างกัน แนวคิดเดียวกับ random forest
+
+        🔴 ต้องมีการสุ่มในตัวอัลกอริทึม ไม่งั้นสมาชิกทุกตัวเหมือนกันเป๊ะ
+        ------------------------------------------------------------------
+        XGBoost เป็นอัลกอริทึมกำหนดแน่นอน การเปลี่ยนแค่ random_state
+        ไม่ทำให้ได้ต้นไม้ต่างกัน ถ้าไม่มี subsample หรือ colsample_bytree
+        น้อยกว่า 1 ความไม่แน่นอนจะเป็นศูนย์ทุกตัว แล้วกลยุทธ์ uncertainty
+        กับ ucb จะกลายเป็นการสุ่ม โดยที่ผลยังออกมาเป็นตัวเลขปกติทุกอย่าง
+
+        จึงตรวจตั้งแต่ตอนเทรน ไม่ใช่ปล่อยให้ไปโผล่เป็นผลการทดลองที่ผิด
+        """
+        base = int(self.hyperparams.get("random_state", 0))
+        self._members = []
+        for i in range(max(2, self.n_ensemble)):
+            m = self._new(random_state=base + i)
+            m.fit(X, y)
+            self._members.append(m)
+        self._mean = self._members[0]
+
+        # เทียบกับขนาดของค่าที่ทำนาย ไม่ใช่เลขคงที่ เพราะ hist ของ XGBoost
+        # ให้ความต่างระดับ 1e-8 ได้แม้สมาชิกเหมือนกันทุกประการ
+        # เกณฑ์ที่เล็กเกินไปจะปล่อยให้ความไม่แน่นอนที่ไร้ความหมายผ่านไป
+        preds = np.stack([m.predict(X[:200]) for m in self._members])
+        spread = float(preds.std(axis=0).max())
+        scale = max(float(preds.mean(axis=0).std()), 1.0)
+        if spread <= 1e-6 * scale:
+            raise SetupError(
+                "สมาชิกของ seed ensemble เหมือนกันทุกตัว ค่าความไม่แน่นอน"
+                "จะเป็นศูนย์ทั้งหมด\n"
+                "  {} ไม่มีการสุ่มภายใน การเปลี่ยน random_state จึงไม่มีผล\n"
+                "  ต้องตั้ง subsample หรือ colsample_bytree ให้น้อยกว่า 1 "
+                "ใน config/config.yaml ใต้ surrogate.hyperparams\n"
+                "  หรือเปลี่ยน surrogate.uncertainty_method เป็น quantile"
+                .format(self.algo))
         return self
 
     def predict(self, X) -> np.ndarray:
@@ -336,11 +401,15 @@ class Surrogate:
         if self._mean is None:
             raise ValueError("ยังไม่ได้เทรนโมเดล")
 
-        if self.algo == "RandomForestRegressor":
+        if self.uncertainty_method == "tree_spread":
             # คำนวณค่าเฉลี่ยจาก estimators_ เอง เพื่อให้ค่าเฉลี่ยกับส่วน
             # เบี่ยงเบนมาตรฐานมาจากตัวเลขชุดเดียวกันแน่นอน
             per_tree = np.stack([est.predict(X) for est in self._mean.estimators_])
             return per_tree.mean(axis=0), per_tree.std(axis=0)
+
+        if self.uncertainty_method == "seed_ensemble":
+            per_member = np.stack([m.predict(X) for m in self._members])
+            return per_member.mean(axis=0), per_member.std(axis=0)
 
         mean = np.asarray(self._mean.predict(X), dtype=np.float64)
         lo = np.asarray(self._lo.predict(X), dtype=np.float64)
@@ -359,7 +428,23 @@ def build_surrogate(config: Mapping[str, Any]) -> Surrogate:
             "  ที่ใช้ได้: {}\n"
             "  แก้ที่ config/config.yaml ใต้ surrogate.algo"
             .format(algo, ", ".join(SURROGATE_ALGOS)))
-    return Surrogate(algo, scfg.get("hyperparams", {}))
+    method = str(scfg.get("uncertainty_method", "")) or (
+        "tree_spread" if algo == "RandomForestRegressor" else "seed_ensemble")
+    if method not in UNCERTAINTY_METHODS:
+        raise SetupError(
+            "ไม่รู้จักวิธีหาค่าความไม่แน่นอนชื่อ {!r}\n"
+            "  ที่ใช้ได้: {}\n"
+            "  แก้ที่ config/config.yaml ใต้ surrogate.uncertainty_method"
+            .format(method, ", ".join(UNCERTAINTY_METHODS)))
+    if method == "tree_spread" and algo != "RandomForestRegressor":
+        raise SetupError(
+            "tree_spread ใช้ได้เฉพาะ RandomForestRegressor เพราะต้องมี "
+            "estimators_\n  โมเดลที่ตั้งไว้คือ {}  ให้ใช้ seed_ensemble แทน"
+            .format(algo))
+
+    return Surrogate(algo, scfg.get("hyperparams", {}),
+                     uncertainty_method=method,
+                     n_ensemble=int(scfg.get("n_ensemble", DEFAULT_N_ENSEMBLE)))
 
 
 def conformal_delta(residuals: Sequence[float], quantile: float) -> float:

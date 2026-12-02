@@ -363,7 +363,8 @@ def test_xgboost_gives_mean_and_uncertainty():
 
     X, y = _toy()
     model = build_surrogate(_cfg("XGBRegressor",
-                                 {"n_estimators": 60, "random_state": 42}))
+                                 {"n_estimators": 60, "random_state": 42,
+                                  "subsample": 0.8, "colsample_bytree": 0.6}))
     model.fit(X, y)
     mean, std = model.predict_with_uncertainty(X)
 
@@ -387,7 +388,8 @@ def test_uncertainty_must_actually_vary():
 
     X, y = _toy()
     model = build_surrogate(_cfg("XGBRegressor",
-                                 {"n_estimators": 60, "random_state": 42}))
+                                 {"n_estimators": 60, "random_state": 42,
+                                  "subsample": 0.8, "colsample_bytree": 0.6}))
     model.fit(X, y)
     _, std = model.predict_with_uncertainty(X)
 
@@ -446,3 +448,80 @@ def test_the_model_we_run_is_the_model_we_benchmarked():
         assert key in ref, "ไม่มีพารามิเตอร์ {} ในตัวที่เอาไปเทียบ".format(key)
         assert ref[key] == value, (
             "{}: config ตั้ง {!r} แต่ตอนเทียบใช้ {!r}".format(key, value, ref[key]))
+
+
+# ===========================================================================
+# ค่าความไม่แน่นอนแบบ seed ensemble
+# ===========================================================================
+
+def _xgb_cfg(method, **over):
+    hp = {"n_estimators": 40, "max_depth": 4, "subsample": 0.8,
+          "colsample_bytree": 0.6, "random_state": 42, "n_jobs": 2,
+          "tree_method": "hist", "device": "cpu", "verbosity": 0}
+    hp.update(over.pop("hyperparams", {}))
+    cfg = {"surrogate": {"algo": "XGBRegressor", "hyperparams": hp,
+                         "uncertainty_method": method, "n_ensemble": 4},
+           "select": {"random_seed": 42}}
+    cfg["surrogate"].update(over)
+    return cfg
+
+
+def test_seed_ensemble_gives_varying_uncertainty():
+    """
+    แนวคิดเดียวกับ random forest — เทรนหลายตัวที่เห็นข้อมูลไม่เหมือนกัน
+    แล้ววัดว่ามันเห็นไม่ตรงกันแค่ไหน
+    """
+    import numpy as np
+
+    from src.surrogate import build_surrogate
+
+    X, y = _toy()
+    model = build_surrogate(_xgb_cfg("seed_ensemble")).fit(X, y)
+    mean, std = model.predict_with_uncertainty(X)
+
+    assert mean.shape == std.shape == (len(y),)
+    assert (std >= 0).all()
+    assert std.std() > 1e-6, "ค่าความไม่แน่นอนคงที่"
+    assert np.corrcoef(mean, y)[0, 1] > 0.8
+
+
+def test_seed_ensemble_refuses_when_members_would_be_identical():
+    """
+    🔴 ถ้าสมาชิกทุกตัวเหมือนกัน ค่าความไม่แน่นอนจะเป็นศูนย์ทั้งหมด
+
+    XGBoost เป็นอัลกอริทึมกำหนดแน่นอน การเปลี่ยนแค่ random_state ไม่ทำให้
+    ได้ต้นไม้ต่างกัน ถ้าไม่มี subsample หรือ colsample_bytree น้อยกว่า 1
+    สมาชิกทุกตัวจะเหมือนกันเป๊ะ แล้ว active learning จะกลายเป็นการสุ่ม
+    โดยที่ผลยังออกมาเป็นตัวเลขปกติทุกอย่าง ไม่มีอะไรฟ้อง
+
+    จึงต้องล้มตั้งแต่ตอนเทรน พร้อมบอกว่าต้องแก้อะไร
+    """
+    from src.errors import SetupError
+    from src.surrogate import build_surrogate
+
+    X, y = _toy()
+    cfg = _xgb_cfg("seed_ensemble",
+                   hyperparams={"subsample": 1.0, "colsample_bytree": 1.0})
+
+    with pytest.raises(SetupError) as exc:
+        build_surrogate(cfg).fit(X, y)
+    assert "subsample" in str(exc.value)
+
+
+def test_quantile_method_is_still_available():
+    """เก็บวิธีเดิมไว้ให้สร้างผลที่เคยรายงานไว้ซ้ำได้"""
+    from src.surrogate import build_surrogate
+
+    X, y = _toy()
+    model = build_surrogate(_xgb_cfg("quantile")).fit(X, y)
+    _, std = model.predict_with_uncertainty(X)
+    assert std.std() > 1e-6
+
+
+def test_an_unknown_uncertainty_method_is_refused():
+    from src.errors import SetupError
+    from src.surrogate import build_surrogate
+
+    with pytest.raises(SetupError) as exc:
+        build_surrogate(_xgb_cfg("เดาเอา"))
+    assert "seed_ensemble" in str(exc.value)
