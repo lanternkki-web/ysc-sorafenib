@@ -408,6 +408,7 @@ class BenchmarkReport:
     y_true: Any = None
     bootstrap_rounds: int = 1000
     seed: int = 42
+    hypothesis: Any = None
 
     def paired_table(self) -> list[tuple[str, str, Interval]]:
         """ผลต่าง Spearman ระหว่างโมเดลที่ดีที่สุดกับตัวอื่น ๆ แบบจับคู่"""
@@ -423,6 +424,31 @@ class BenchmarkReport:
                         paired_delta(self.y_true, best.oof, r.oof,
                                      self.bootstrap_rounds, self.seed)))
         return out
+
+    def summary_hypothesis(self) -> list[str]:
+        """บรรทัดคำตัดสินสมมติฐาน 3.3 คืนลิสต์ว่างถ้ายังไม่ได้คำนวณ"""
+        h = self.hypothesis
+        if h is None:
+            return []
+        mark = "ผ่าน" if h.passed else "ไม่ผ่าน"
+        L = ["", "-" * 86, "",
+             "  สมมติฐาน 3.3 — {}  (เกณฑ์ประกาศไว้ล่วงหน้าในข้อเสนอข้อ 6.4)"
+             .format(mark), ""]
+        L.append("  {:<44}{:>10}  {:>10}  {}".format(
+            "แบบจำลองหลัก {}".format(h.model), "ที่ได้", "เกณฑ์", "ผล"))
+        L.append("  {:<44}{:>10.3f}  {:>10.2f}  {}".format(
+            "Spearman", h.spearman, h.min_spearman,
+            "ผ่าน" if h.spearman_ok else "ไม่ผ่าน"))
+        L.append("  {:<44}{:>9.0f}%  {:>9.0f}%  {}".format(
+            "top-{} ครอบคลุมของจริง".format(h.overlap_k),
+            100 * h.overlap, 100 * h.min_overlap,
+            "ผ่าน" if h.overlap_ok else "ไม่ผ่าน"))
+        if not h.passed:
+            L += ["",
+                  "  🔴 ต้องรายงานว่าไม่ผ่าน ห้ามรายงานเฉพาะข้อที่ผ่าน",
+                  "     เกณฑ์ทั้งสองข้อถูกประกาศไว้ก่อนเห็นผล การหยิบมาเฉพาะ",
+                  "     ข้อที่ผ่านคือการเปลี่ยนเกณฑ์หลังเห็นข้อมูล"]
+        return L
 
     def runner_up_detail(self) -> tuple[str, str, dict[str, Interval]] | None:
         """
@@ -534,6 +560,8 @@ class BenchmarkReport:
                       "     ในเล่มต้องเขียนว่าสองตัวนี้ให้ผลไม่ต่างกัน",
                       "     ห้ามเขียนว่า {} ดีกว่า {}".format(best, other)]
 
+        L += self.summary_hypothesis()
+
         for name, why in (self.skipped or {}).items():
             L.append("  ข้าม {}: {}".format(name, why))
 
@@ -542,6 +570,65 @@ class BenchmarkReport:
                   "    " + "  ".join("{} {}".format(k, v)
                                      for k, v in sorted(self.versions.items()))]
         return "\n".join(L)
+
+
+@dataclass
+class Hypothesis33:
+    """
+    คำตัดสินสมมติฐาน 3.3 ตามเกณฑ์ที่ประกาศไว้ล่วงหน้าในข้อเสนอข้อ 6.4
+
+    🔴 ต้องผ่านทั้งสองข้อ
+    ------------------------------------------------------------------
+    เคสจริง 2 ธ.ค. 2569: ผลจริงได้ Spearman 0.761 ซึ่งผ่านเกณฑ์ 0.60
+    สบาย ๆ แต่ top-20 ได้แค่ 35% ซึ่งไม่ถึงเกณฑ์ 50%
+    ถ้าดูแค่ข้อแรกแล้วสรุปว่าผ่าน จะรายงานผิด
+
+    การหยิบมาเฉพาะข้อที่ผ่าน คือการเปลี่ยนเกณฑ์หลังเห็นข้อมูล
+    ซึ่งเป็นสิ่งที่การประกาศเกณฑ์ล่วงหน้ามีไว้เพื่อป้องกัน
+    """
+    model: str
+    spearman: float
+    overlap: float
+    overlap_k: int
+    min_spearman: float
+    min_overlap: float
+
+    @property
+    def spearman_ok(self) -> bool:
+        return self.spearman >= self.min_spearman
+
+    @property
+    def overlap_ok(self) -> bool:
+        return self.overlap >= self.min_overlap
+
+    @property
+    def passed(self) -> bool:
+        return self.spearman_ok and self.overlap_ok
+
+
+def hypothesis_3_3(rep: "BenchmarkReport",
+                   config: Mapping[str, Any]) -> Hypothesis33 | None:
+    """ตัดสินสมมติฐาน 3.3 จากแบบจำลองหลักที่ config กำหนด"""
+    hcfg = config.get("analysis", {}).get("hypothesis_3_3") or {}
+    if not hcfg:
+        return None
+
+    algo = str(config.get("surrogate", {}).get("algo", ""))
+    wanted = {"XGBRegressor": "xgboost",
+              "RandomForestRegressor": "random_forest"}.get(algo, "")
+    rows = [r for r in (rep.results or []) if r.name == wanted]
+    if not rows:
+        return None
+
+    r = rows[0]
+    k = int(hcfg.get("overlap_k", 20))
+    return Hypothesis33(
+        model=r.name,
+        spearman=float(r.metrics["spearman"].value),
+        overlap=float(r.overlap.get(k, float("nan"))),
+        overlap_k=k,
+        min_spearman=float(hcfg.get("min_spearman", 0.60)),
+        min_overlap=float(hcfg.get("min_overlap", 0.50)))
 
 
 def run_benchmark(
@@ -608,11 +695,13 @@ def run_benchmark(
             overlap={k: top_k_overlap(y, oof, k) for k in k_values},
             fit_seconds=secs, n=len(y), oof=oof))
 
-    return BenchmarkReport(
+    rep = BenchmarkReport(
         receptor=name, n_molecules=len(y), n_splits=n_splits,
         n_features=int(X.shape[1]), k_values=k_values,
         results=results, skipped=skipped, versions=library_versions(),
         y_true=y, bootstrap_rounds=rounds, seed=seed)
+    rep.hypothesis = hypothesis_3_3(rep, config)
+    return rep
 
 
 # ===========================================================================
@@ -665,6 +754,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "paired_spearman_delta": [
             {"best": b, "other": o, **asdict(d)} for b, o, d in rep.paired_table()],
         "runner_up_detail": _runner_up_json(rep),
+        "hypothesis_3_3": (
+            {**asdict(rep.hypothesis),
+             "spearman_ok": rep.hypothesis.spearman_ok,
+             "overlap_ok": rep.hypothesis.overlap_ok,
+             "passed": rep.hypothesis.passed}
+            if rep.hypothesis is not None else None),
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print("\nเขียนผลแล้ว -> {}".format(out))
     return 0

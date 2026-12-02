@@ -391,3 +391,72 @@ def test_no_runner_up_when_there_is_only_one_model():
         skipped={}, versions={}, y_true=y, bootstrap_rounds=50, seed=1)
 
     assert rep.runner_up_detail() is None
+
+
+# ===========================================================================
+# สมมติฐาน 3.3 — ต้องมีคำตัดสินในโค้ด ไม่ใช่ให้คนอ่านสรุปเอง
+# ===========================================================================
+
+def _report_with(rho, overlap20):
+    import numpy as np
+
+    from src.ml_benchmark import BenchmarkReport, Interval, ModelResult
+
+    y = np.arange(100, dtype=float)
+    return BenchmarkReport(
+        receptor="craf_model", n_molecules=100, n_splits=5, n_features=10,
+        k_values=[10, 20, 50],
+        results=[ModelResult(
+            name="xgboost",
+            metrics={"spearman": Interval(rho, rho - 0.01, rho + 0.01),
+                     "rmse": Interval(0.59, 0.57, 0.60),
+                     "mae": Interval(0.45, 0.44, 0.46),
+                     "r2": Interval(0.57, 0.55, 0.59)},
+            overlap={10: 0.5, 20: overlap20, 50: 0.4},
+            fit_seconds=1.0, n=100, oof=y)],
+        skipped={}, versions={}, y_true=y, bootstrap_rounds=10, seed=1)
+
+
+def test_hypothesis_3_3_needs_both_criteria():
+    """
+    🔴 ข้อเสนอข้อ 6.4 กำหนดเกณฑ์ไว้สองข้อ ต้องผ่านทั้งคู่
+
+        Spearman ไม่น้อยกว่า 0.60
+        ยี่สิบอันดับแรกครอบคลุมของจริงไม่น้อยกว่าร้อยละ 50
+
+    เคสจริง 2 ธ.ค. 2569: ผลจริงได้ Spearman 0.761 ซึ่งผ่านสบาย
+    แต่ top-20 ได้แค่ 35% ซึ่งไม่ถึงครึ่ง ถ้าดูแค่ข้อแรกแล้วสรุปว่าผ่าน
+    จะรายงานผิด และฉันเกือบเขียนลงเอกสารไปแล้วจริง ๆ
+    """
+    from src.db import load_config
+    from src.ml_benchmark import hypothesis_3_3
+
+    config = load_config("config/config.yaml")
+
+    ok = hypothesis_3_3(_report_with(0.761, 0.55), config)
+    assert ok.passed is True
+
+    # ข้อแรกผ่าน ข้อสองไม่ผ่าน
+    half = hypothesis_3_3(_report_with(0.761, 0.35), config)
+    assert half.passed is False
+    assert half.spearman_ok is True
+    assert half.overlap_ok is False
+
+    # ข้อแรกไม่ผ่าน ข้อสองผ่าน
+    other = hypothesis_3_3(_report_with(0.50, 0.80), config)
+    assert other.passed is False
+    assert other.spearman_ok is False
+
+
+def test_the_verdict_appears_in_the_printed_summary():
+    from src.db import load_config
+    from src.ml_benchmark import hypothesis_3_3
+
+    config = load_config("config/config.yaml")
+    rep = _report_with(0.761, 0.35)
+    rep.hypothesis = hypothesis_3_3(rep, config)
+    text = rep.summary()
+
+    assert "สมมติฐาน 3.3" in text
+    assert "ไม่ผ่าน" in text
+    assert "0.761" in text or "0.76" in text
