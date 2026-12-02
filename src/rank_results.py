@@ -177,7 +177,7 @@ def build_ranking(db, config: Mapping[str, Any]) -> tuple[list[dict], RankingRep
     แถวแรกคืออันดับ 1 เรียงตามชั้น Pareto ก่อน แล้วตามด้วย crowding distance
     (กระจายตัวมากมาก่อน) แล้วจึงตาม RSPI
     """
-    from .rank import hypervolume, rank_molecules, to_percentiles
+    from .rank import hypervolume, rank_molecules, to_percentiles, rspi_ordered
 
     craf_name = _receptor_for_target(config, "CRAF")
     vegfr2_name = _receptor_for_target(config, "VEGFR2")
@@ -295,7 +295,10 @@ def build_ranking(db, config: Mapping[str, Any]) -> tuple[list[dict], RankingRep
             ranked[i].front_rank == 0,
             ranked[i].front_rank,
             -ranked[i].crowding,
-            -ranked[i].rspi,
+            # 🔴 ตัวตัดสินเสมอ ต้องเป็นตัวเดียวกับที่ select_top_k ใช้
+            # ไม่งั้นตารางอันดับกับการเลือก K ตัวแรกจะบอกคนละอย่าง
+            -rspi_ordered(ranked[i].percentile_craf,
+                          ranked[i].percentile_vegfr2),
         ),
     )
 

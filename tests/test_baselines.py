@@ -251,12 +251,23 @@ def test_craf_only_picks_the_highest_craf():
 
 
 def test_rspi_only_picks_the_highest_rspi():
+    """
+    เรียงด้วย rspi_ordered เหมือนวิธีเรา ไม่ใช่ rspi ดิบ
+
+    ถ้า baseline เรียงด้วยค่าดิบแล้วตัวที่ชนกันเป๊ะไปเรียงตามลำดับที่
+    บังเอิญใส่เข้ามา ส่วนวิธีเรามีตัวตัดสินเสมอ การเทียบจะไม่ยุติธรรม
+    เพราะวิธีเราได้เปรียบจากกติกาที่ baseline ไม่ได้ใช้
+    """
+    from src.rank import rspi_ordered
+
     rows = make_rows()
     report = run_baselines(rows, CONFIG)
     k = report.k_values[0]
     sel = next(s for s in report.selections
                if s.method == "rspi_only" and s.k == k)
-    best = sorted(rows, key=lambda r: (-r["rspi"], r["molecule_id"]))[:k]
+    best = sorted(rows, key=lambda r: (
+        -rspi_ordered(r["percentile_craf"], r["percentile_vegfr2"]),
+        r["molecule_id"]))[:k]
     assert sel.molecule_ids == [r["molecule_id"] for r in best]
 
 

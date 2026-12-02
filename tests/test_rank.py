@@ -436,3 +436,112 @@ def test_complexity_benchmark_verifies_both_methods_agree():
         assert r["naive_seconds"] is not None
         assert r["sweep_seconds"] > 0
         assert r["front_size"] == r["n"]
+
+
+# ===========================================================================
+# ตัวตัดสินเสมอของ RSPI
+# ===========================================================================
+
+def test_rspi_itself_is_unchanged():
+    """
+    🔴 ค่าที่รายงานต้องยังเป็นผลต่างเปอร์เซ็นไทล์ล้วน ๆ
+
+    ถ้าเอาตัวตัดสินเสมอไปบวกในค่าที่รายงานด้วย ตัวเลขในตารางจะมีเศษ
+    ที่อธิบายทางเคมีไม่ได้ และคนอ่านจะถามว่า 17.91 กับ 17.9100179
+    ต่างกันตรงไหน ทั้งที่ความต่างนั้นไม่มีความหมายทางเคมีเลย
+    """
+    from src.rank import rspi
+
+    assert rspi(90.0, 40.0) == pytest.approx(50.0)
+    assert rspi(60.0, 10.0) == pytest.approx(50.0)
+
+
+def test_tie_break_prefers_the_more_potent_of_two_equally_selective():
+    """
+    (90, 40) กับ (60, 10) มี RSPI เท่ากันเป๊ะ คือ 50
+
+    ตัวตัดสินเสมอเลือกตัวที่เปอร์เซ็นไทล์สูงกว่า ซึ่งคือตัวที่จับ C-RAF
+    ได้แน่นกว่า เป็นเหตุผลเดียวกับที่นักเคมียาเลือกสารที่แรงกว่า
+    เมื่อความจำเพาะเท่ากัน
+    """
+    from src.rank import rspi_ordered
+
+    assert rspi_ordered(90.0, 40.0) > rspi_ordered(60.0, 10.0)
+
+
+def test_tie_break_never_crosses_a_real_difference():
+    """
+    🔴 ตัวตัดสินเสมอต้องเล็กกว่าความต่างจริงที่เล็กที่สุดเสมอ
+
+    ถ้ามันใหญ่เกินไป โมเลกุลที่ RSPI ต่ำกว่าจริงจะแซงขึ้นมาได้
+    ซึ่งเปลี่ยนความหมายของดัชนีไปเลย โดยไม่มีอะไรฟ้อง
+
+    ข้อมูลจริงมีช่องว่างเล็กสุด 0.01 ส่วนตัวแก้ไขใหญ่สุด 0.0001
+    ห่างกัน 100 เท่า เทสต์นี้ยึดที่ 0.001 ซึ่งเข้มกว่าข้อมูลจริงสิบเท่า
+    """
+    from src.rank import rspi, rspi_ordered
+
+    worst = max(abs(rspi_ordered(c, v) - rspi(c, v))
+                for c in (0.0, 50.0, 99.99, 100.0)
+                for v in (0.0, 50.0, 99.99, 100.0))
+    assert worst < 0.001
+
+
+def test_tie_break_keeps_the_order_of_different_rspi_values():
+    from src.rank import rspi_ordered
+
+    assert rspi_ordered(90.0, 40.0) > rspi_ordered(90.0, 40.01)
+    assert rspi_ordered(10.0, 90.0) < rspi_ordered(11.0, 90.0)
+
+
+def test_tie_break_direction_flips_below_zero():
+    """
+    ฝั่งลบใช้ทิศตรงข้าม ตามสูตรที่เสนอ
+
+    เมื่อ RSPI ติดลบเท่ากัน แปลว่าจับ VEGFR2 แน่นกว่าเท่ากัน
+    ตัวที่เปอร์เซ็นไทล์สูงกว่าคือตัวที่จับ VEGFR2 แน่นกว่าในเชิงสัมบูรณ์
+    จึงควรอยู่ท้ายกว่า
+    """
+    from src.rank import rspi_ordered
+
+    assert rspi_ordered(40.0, 90.0) < rspi_ordered(10.0, 60.0)
+
+
+def test_equal_percentiles_are_still_broken():
+    """
+    🔴 ที่ craf เท่ากับ vegfr2 พอดี sign() คืน 0 แล้วเสมอต่อไป
+
+    สูตรแบบ Iverson bracket ให้ +1 ตรงจุดนี้ จึงตัดสินได้ครบทุกกรณี
+    ข้อมูลชุดปัจจุบันไม่มีกรณีนี้เลย แต่ชุดถัดไปอาจมี
+    """
+    from src.rank import rspi_ordered
+
+    assert rspi_ordered(50.0, 50.0) > rspi_ordered(20.0, 20.0)
+
+
+def test_the_tie_break_is_used_wherever_rspi_decides_order():
+    """
+    🔴 ถ้าใช้ตัวตัดสินเสมอแค่บางที่ ลำดับจะขัดกันเองระหว่างขั้นตอน
+
+    ตารางอันดับบอกอย่าง select_top_k บอกอีกอย่าง แล้วไม่มีใครรู้ว่าอันไหนถูก
+    """
+    import inspect
+
+    from src import baselines, rank, rank_results
+
+    for mod in (rank, rank_results, baselines):
+        src = inspect.getsource(mod)
+        assert "rspi_ordered" in src, "{} ยังเรียงด้วย rspi ดิบ".format(mod.__name__)
+
+
+def test_select_top_k_uses_the_tie_break():
+    from src.rank import RankedMolecule, select_top_k
+
+    # สองตัวอยู่ชั้นเดียวกัน crowding เท่ากัน RSPI เท่ากันเป๊ะ
+    a = RankedMolecule(index=0, percentile_craf=60.0, percentile_vegfr2=10.0,
+                       rspi=50.0, passes=True, front_rank=1, crowding=1.0)
+    b = RankedMolecule(index=1, percentile_craf=90.0, percentile_vegfr2=40.0,
+                       rspi=50.0, passes=True, front_rank=1, crowding=1.0)
+
+    assert select_top_k([a, b], 1) == [1], "ไม่ได้เลือกตัวที่จับ C-RAF แน่นกว่า"
+    assert select_top_k([b, a], 1) == [1], "ผลขึ้นกับลำดับที่ใส่เข้ามา"

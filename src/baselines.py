@@ -56,6 +56,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from .errors import SetupError
+from .rank import rspi_ordered
 
 # ชื่อวิธีทั้งหมด เรียงตามลำดับที่จะแสดงในรายงาน
 # วิธีของเราอยู่บนสุดเพื่อให้เทียบกับที่เหลือได้ทันที
@@ -253,7 +254,13 @@ def run_baselines(
         add("tanimoto", select_top(enriched, lambda r: float(r["tanimoto"]), k_eff))
         add("craf_only",
             select_top(enriched, lambda r: float(r["percentile_craf"]), k_eff))
-        add("rspi_only", select_top(enriched, lambda r: float(r["rspi"]), k_eff))
+        # 🔴 ใช้ตัวตัดสินเสมอตัวเดียวกับวิธีเรา ไม่งั้นการเทียบไม่ยุติธรรม
+        # วิธีเราได้ลำดับที่มีเหตุผล ส่วน baseline ได้ลำดับที่บังเอิญ
+        add("rspi_only", select_top(
+            enriched,
+            lambda r: rspi_ordered(float(r["percentile_craf"]),
+                                   float(r["percentile_vegfr2"])),
+            k_eff))
 
         # ---- สุ่ม: ทำซ้ำหลายครั้งเพื่อให้ได้การกระจาย ----
         # seed ผูกกับ K ด้วย เพื่อให้แต่ละ K ได้ชุดของตัวเอง

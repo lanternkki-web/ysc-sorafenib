@@ -12,6 +12,6 @@
   "receptor_craf": "craf_model",
   "receptor_vegfr2": "vegfr2_4asd",
   "written": [
-    "data\\processed\\ranking.csv"
+    "data/processed/ranking.csv"
   ]
 }
