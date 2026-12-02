@@ -495,3 +495,52 @@ def test_workflow_figure_skips_without_results(tmp_path):
     """ยังไม่มีผล ต้องข้ามไป ไม่ใช่วาดผังที่ตัวเลขว่าง"""
     r = render("workflow", ctx_for(tmp_path), tmp_path / "out", ["png"])
     assert not r.ok and r.skipped_reason
+
+
+def test_glyph_guard_allows_typographic_characters_the_font_can_draw():
+    """
+    🔴 ตัวกันต้องไม่บล็อกอักขระที่วาดได้จริง
+
+    เคสจริง 1 ธ.ค. 2569 บนเครื่อง Windows: รูปสี่รูปถูกข้ามเพราะ
+
+        ⬜ ml_benchmark   อักขระ: −     (U+2212 เครื่องหมายลบ)
+        ⬜ mmp            อักขระ: Δ     (U+0394 เดลตา)
+        ⬜ workflow       อักขระ: —     (U+2014 ขีดยาว)
+
+    ทั้งสามตัวนี้ DejaVu Sans มี glyph ครบ และรูปที่มีมันก็เคยสร้างได้
+    มาตลอด ปัญหาคือตัวกันดูเฉพาะฟอนต์ตัวแรกที่ findfont คืนมา
+    ทั้งที่ matplotlib ไล่ใช้ฟอนต์สำรองทั้งรายการ rcParams["font.sans-serif"]
+
+    ตัวกันที่เข้มเกินไปแย่กว่าไม่มีเลย เพราะมันบล็อกงานที่ถูกต้อง
+    แล้วผู้ใช้จะเริ่มเพิกเฉยต่อคำเตือนทุกอัน
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from src.figures import unrenderable_characters
+
+    fig, ax = plt.subplots()
+    ax.set_title("Arm A — ranking quality")          # ขีดยาว
+    ax.set_xlabel("delta pIC50  Δ  −0.5")            # เดลตา และเครื่องหมายลบ
+    try:
+        bad = unrenderable_characters(fig)
+        assert bad == set(), "อักขระพวกนี้วาดได้: {}".format(bad)
+    finally:
+        plt.close(fig)
+
+
+def test_glyph_guard_still_catches_thai():
+    """แต่อักษรไทยต้องยังถูกจับเหมือนเดิม — ฟอนต์ของ matplotlib ไม่มีจริง"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from src.figures import unrenderable_characters
+
+    fig, ax = plt.subplots()
+    ax.set_xlabel("ภาษาไทย")
+    try:
+        assert unrenderable_characters(fig), "อักษรไทยต้องถูกจับ"
+    finally:
+        plt.close(fig)

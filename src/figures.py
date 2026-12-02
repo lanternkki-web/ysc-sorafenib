@@ -196,17 +196,66 @@ def unrenderable_characters(fig) -> set[str]:
     if not chars:
         return set()
 
+    files = _font_fallback_files()
+    if not files:                                  # pragma: no cover - ไม่มีฟอนต์เลย
+        return chars
+
     fonts = []
-    for family in FontProperties().get_family():
+    for path in files:
         try:
-            fonts.append(FT2Font(font_manager.findfont(FontProperties(family=family))))
-        except Exception:                          # pragma: no cover - ฟอนต์ผิดปกติ
+            fonts.append(FT2Font(path))
+        except Exception:                          # pragma: no cover - ฟอนต์เสีย
             continue
-    if not fonts:                                  # pragma: no cover - ไม่มีฟอนต์เลย
+    if not fonts:                                  # pragma: no cover
         return chars
 
     return {ch for ch in chars
             if not any(f.get_char_index(ord(ch)) for f in fonts)}
+
+
+def _font_fallback_files() -> list[str]:
+    """
+    ไฟล์ฟอนต์ทั้งหมดที่ matplotlib จะลองใช้ ไม่ใช่แค่ตัวแรก
+
+    🔴 ทำไมต้องดูทั้งรายการ
+    ------------------------------------------------------------------
+    rcParams["font.family"] เก็บชื่อสกุลทั่วไปเช่น "sans-serif" ซึ่งไม่ใช่
+    ชื่อฟอนต์จริง ฟอนต์จริงอยู่ใน rcParams["font.sans-serif"] ที่เป็นรายการยาว
+    และ matplotlib ไล่ลองทีละตัวจนกว่าจะเจอ glyph
+
+    เคสจริง 1 ธ.ค. 2569 บนเครื่อง Windows: รูปสี่รูปถูกข้ามเพราะอักขระ
+    − (เครื่องหมายลบ) Δ (เดลตา) — (ขีดยาว) ทั้งที่วาดได้ปกติทุกเครื่อง
+    สาเหตุคือโค้ดเดิมถาม findfont ด้วยชื่อสกุลทั่วไป ได้ฟอนต์มาตัวเดียว
+    แล้วตัดสินจากตัวนั้นตัวเดียว ซึ่งเข้มกว่าความจริง
+
+    ตัวกันที่เข้มเกินไปแย่กว่าไม่มีเลย เพราะมันบล็อกงานที่ถูกต้อง
+    แล้วผู้ใช้จะเริ่มเพิกเฉยต่อคำเตือนทุกอัน รวมถึงอันที่เป็นของจริง
+    """
+    import matplotlib
+    from matplotlib import font_manager
+    from matplotlib.font_manager import FontProperties
+
+    generic = {"serif", "sans-serif", "cursive", "fantasy", "monospace"}
+    names: list[str] = []
+    for family in FontProperties().get_family():
+        if family in generic:
+            names.extend(matplotlib.rcParams.get("font." + family, []))
+        else:
+            names.append(family)
+    names.append(matplotlib.rcParams["font.family"][0]
+                 if matplotlib.rcParams["font.family"] else "DejaVu Sans")
+    names.append("DejaVu Sans")                    # ตัวสำรองสุดท้ายของ matplotlib
+
+    out: list[str] = []
+    for name in names:
+        try:
+            path = font_manager.findfont(FontProperties(family=name),
+                                         fallback_to_default=True)
+        except Exception:                          # pragma: no cover
+            continue
+        if path and path not in out:
+            out.append(path)
+    return out
 
 
 # ===========================================================================

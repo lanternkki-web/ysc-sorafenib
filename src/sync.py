@@ -54,9 +54,53 @@ from typing import Sequence
 GENERATED_PREFIXES = ("data/processed/", "figures/", "db/")
 
 
+def unquote_git_path(path: str) -> str:
+    """
+    ถอดรหัสชื่อไฟล์ที่ git หนีอักขระให้
+
+    🔴 git ครอบชื่อที่มีอักขระนอก ASCII ด้วยเครื่องหมายคำพูด แล้วหนีเป็นเลขฐานแปด
+    ------------------------------------------------------------------
+    เคสจริง 1 ธ.ค. 2569: conflict ที่ figures/คำอธิบายรูป.md
+    git diff --name-only คืนค่ามาเป็น
+
+        "figures/\\340\\270\\204\\340\\270\\263..."
+
+    ชื่อจึงไม่ขึ้นต้นด้วย figures/ ทำให้ถูกจัดเป็นซอร์สโค้ด แล้วหยุดทั้งหมด
+    ทั้งที่เป็นไฟล์ผลที่แก้ conflict ให้เองได้ ผู้ใช้จึงติดค้างกลาง merge
+
+    เลขฐานแปดที่ได้คือไบต์ของ UTF-8 จึงต้องรวมไบต์แล้วค่อยถอดเป็นข้อความ
+    """
+    s = str(path).strip()
+    if not (len(s) >= 2 and s.startswith('"') and s.endswith('"')):
+        return s
+
+    body = s[1:-1]
+    out = bytearray()
+    i = 0
+    simple = {"a": 7, "b": 8, "f": 12, "n": 10, "r": 13, "t": 9, "v": 11,
+              "\\": 92, '"': 34}
+    while i < len(body):
+        ch = body[i]
+        if ch != "\\":
+            out.extend(ch.encode("utf-8"))
+            i += 1
+            continue
+        nxt = body[i + 1] if i + 1 < len(body) else ""
+        if nxt in simple:
+            out.append(simple[nxt])
+            i += 2
+        elif len(body) >= i + 4 and all(c in "01234567" for c in body[i + 1:i + 4]):
+            out.append(int(body[i + 1:i + 4], 8))
+            i += 4
+        else:                                      # pragma: no cover - รูปแบบแปลก
+            out.extend(nxt.encode("utf-8"))
+            i += 2
+    return out.decode("utf-8", errors="replace")
+
+
 def is_generated(path: str) -> bool:
     """ไฟล์นี้เป็นผลลัพธ์ที่สร้างใหม่ได้หรือไม่"""
-    p = str(path).replace("\\", "/").lstrip("./")
+    p = unquote_git_path(path).replace("\\", "/").lstrip("./")
     return any(p.startswith(prefix) for prefix in GENERATED_PREFIXES)
 
 
@@ -79,7 +123,16 @@ def classify_conflicts(paths: Sequence[str]) -> tuple[list[str], list[str]]:
 # ===========================================================================
 
 def _git(*args: str, check: bool = False) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], capture_output=True, text=True,
+    """
+    เรียก git โดยสั่งไม่ให้หนีอักขระในชื่อไฟล์
+
+    core.quotepath=false ทำให้ git คืนชื่อไฟล์ภาษาไทยมาตรง ๆ แทนที่จะเป็น
+    เลขฐานแปดครอบเครื่องหมายคำพูด เป็นการกันปัญหาตั้งแต่ต้นทาง
+    ส่วน unquote_git_path ยังเก็บไว้เป็นตาข่ายรอง เผื่อ git รุ่นเก่า
+    หรือการตั้งค่าของเครื่องที่ไม่รับค่านี้
+    """
+    return subprocess.run(["git", "-c", "core.quotepath=false", *args],
+                          capture_output=True, text=True,
                           encoding="utf-8", errors="replace", check=check)
 
 
@@ -136,16 +189,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         if stop:
             _say("\n[หยุด] มี conflict ที่ไม่ใช่ไฟล์ผล ต้องให้คนดูก่อน")
             for p in stop:
-                _say("       {}".format(p))
+                _say("       {}".format(unquote_git_path(p)))
             _say("\n       ยกเลิกการรวมด้วย:  git merge --abort")
             _say("       แล้วส่งข้อความทั้งหมดนี้มาถาม อย่าเพิ่งแก้เอง")
             return 1
 
         _say("\n       conflict อยู่แค่ในไฟล์ผล แก้ให้เองโดยเอาฝั่งที่ดึงมา")
         for p in auto:
-            _git("checkout", "--theirs", "--", p)
-            _git("add", "--", p)
-            _say("       {}".format(p))
+            real = unquote_git_path(p)
+            _git("checkout", "--theirs", "--", real)
+            _git("add", "--", real)
+            _say("       {}".format(real))
         if _git("commit", "-q", "--no-edit").returncode != 0:
             _say("\n[หยุด] ปิดการรวมไม่สำเร็จ ส่งข้อความทั้งหมดมาถาม")
             return 1
