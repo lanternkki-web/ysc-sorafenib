@@ -20,7 +20,10 @@ sync.py — ดึงโค้ดใหม่จาก GitHub โดยไม่
     2. git pull
     3. ถ้า conflict อยู่แค่ในไฟล์ผล แก้ให้เองโดยเอาฝั่งที่ดึงมา
        ถ้ามีไฟล์โค้ดปนมาแม้ไฟล์เดียว หยุดทั้งหมด ให้คนดู
-    4. ตรวจด้วย doctor
+    4. push ผลขึ้น GitHub ถ้าเครื่องนี้มีคอมมิตมากกว่า
+       ถ้าไม่ทำ ผลที่คอมมิตในขั้นที่ 1 จะค้างอยู่เครื่องเดียว
+       และสาขาจะห่างจาก origin ขึ้นทุกรอบจนชน conflict ซ้ำ ๆ
+    5. ตรวจด้วย doctor
 
 🔴 ทำไมเป็น Python ไม่ใช่ batch
 ---------------------------------------------------------------------------
@@ -158,6 +161,37 @@ def conflicted_paths() -> list[str]:
     return [ln.strip() for ln in out.splitlines() if ln.strip()]
 
 
+def ahead_count(remote: str, branch: str) -> int:
+    """จำนวนคอมมิตที่เครื่องนี้มีมากกว่า GitHub"""
+    out = _git("rev-list", "--count",
+               "{}/{}..HEAD".format(remote, branch)).stdout
+    try:
+        return int(out.strip() or 0)
+    except ValueError:                             # pragma: no cover - git แปลก
+        return 0
+
+
+def push_results(remote: str, branch: str) -> tuple[str, int]:
+    """
+    ส่งคอมมิตที่ค้างอยู่ขึ้น GitHub คืน (สถานะ, จำนวนคอมมิต)
+
+    🔴 ทำไม sync ต้อง push ไม่ใช่ดึงลงมาฝ่ายเดียว
+    ------------------------------------------------------------------
+    เคสจริง 2 ธ.ค. 2569: scaffold-baseline วัดผลต่างการคงแกนได้ 18.0 จุด
+    เป็นตัวเลขที่พิสูจน์ข้ออ้างในชื่อโครงงาน sync คอมมิตไฟล์ผลให้ในขั้นที่ 1
+    แล้วดึงโค้ดใหม่ลงมา แต่ไม่เคย push ผลคือไฟล์นั้นไม่เคยขึ้น GitHub
+
+    และผลข้างเคียงที่หนักกว่า คือสาขาของเครื่องผู้ใช้ห่างจาก origin
+    ขึ้นเรื่อย ๆ ทุกครั้งที่รัน sync จนไฟล์ผลชน conflict ซ้ำทุกรอบ
+    การ push ปิดวงจรนี้ สองเครื่องจึงกลับมาอยู่จุดเดียวกันทุกครั้ง
+    """
+    n = ahead_count(remote, branch)
+    if n == 0:
+        return ("nothing", 0)
+    rc = _git("push", remote, "HEAD:{}".format(branch)).returncode
+    return ("ok" if rc == 0 else "failed", n)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="ดึงโค้ดใหม่จาก GitHub โดยไม่ติดไฟล์ผลที่เพิ่งรัน")
@@ -170,11 +204,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     _say(" ดึงโค้ดใหม่จาก GitHub")
     _say("=" * 70)
 
-    _say("\n[1/3] เก็บไฟล์ผลที่รันไว้ก่อน")
+    _say("\n[1/4] เก็บไฟล์ผลที่รันไว้ก่อน")
     _say("      บันทึกผลที่ค้างไว้แล้ว" if stage_results()
          else "      ไม่มีผลค้าง ข้ามไป")
 
-    _say("\n[2/3] ดึงโค้ดใหม่")
+    _say("\n[2/4] ดึงโค้ดใหม่")
     pull = _git("pull", "--no-rebase", "--no-edit", args.remote, args.branch)
     _say(pull.stdout.rstrip() or pull.stderr.rstrip())
 
@@ -205,20 +239,32 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         _say("       รวมเรียบร้อย ไฟล์ผลจะถูกเขียนทับเมื่อรันคำสั่งครั้งถัดไป")
 
+    _say("\n[3/4] ส่งผลขึ้น GitHub")
+    status, n = push_results(args.remote, args.branch)
+    if status == "nothing":
+        _say("      ไม่มีผลใหม่ให้ส่ง ตรงกับ GitHub อยู่แล้ว")
+    elif status == "ok":
+        _say("      ส่งขึ้นแล้ว {} คอมมิต ผลมีสำเนาบน GitHub".format(n))
+    else:
+        _say("      [เตือน] ส่งไม่สำเร็จ {} คอมมิตยังค้างอยู่เครื่องนี้".format(n))
+        _say("      ผลไม่ได้หายไปไหน เช็กเน็ตแล้วรัน scripts\\sync.bat ใหม่")
+
     if args.skip_doctor:
         _say("\n" + "=" * 70)
         _say(" เรียบร้อย ได้โค้ดใหม่แล้ว")
         _say("=" * 70)
         return 0
 
-    _say("\n[3/3] ตรวจว่าโค้ดยังทำงานได้")
+    _say("\n[4/4] ตรวจว่าโค้ดยังทำงานได้")
     doctor = subprocess.run([sys.executable, "-m", "src.cli", "doctor"])
 
     _say("\n" + "=" * 70)
-    if doctor.returncode == 0:
-        _say(" เรียบร้อย ได้โค้ดใหม่แล้ว")
-    else:
+    if doctor.returncode != 0:
         _say(" ได้โค้ดใหม่แล้ว แต่ doctor ไม่ผ่าน — ดูข้อความด้านบน")
+    elif status == "failed":
+        _say(" ได้โค้ดใหม่แล้ว แต่ยังส่งผลขึ้น GitHub ไม่ได้")
+    else:
+        _say(" เรียบร้อย สองเครื่องตรงกันแล้ว")
     _say("=" * 70)
     return doctor.returncode
 

@@ -544,3 +544,91 @@ def test_glyph_guard_still_catches_thai():
         assert unrenderable_characters(fig), "อักษรไทยต้องถูกจับ"
     finally:
         plt.close(fig)
+
+
+# ===========================================================================
+# ตัวกันอักขระต้องเงียบ ไม่ใช่พ่น warning ของตัวเอง
+# ===========================================================================
+
+def test_font_lookup_does_not_warn_about_fonts_that_are_not_installed(caplog):
+    """
+    🔴 การหาฟอนต์ต้องไม่พ่น findfont warning ออกมาเอง
+
+    เคสจริง 2 ธ.ค. 2569 บนเครื่อง Windows: figures --all ขึ้น 7 บรรทัด
+
+        findfont: Font family ['Bitstream Vera Sans'] not found.
+        findfont: Font family ['Lucida Grande'] not found.
+        ...
+
+    ทุกบรรทัดไม่เป็นอันตราย เพราะเป็นชื่อในรายการสำรองที่ matplotlib
+    ตั้งมาให้ตั้งแต่ต้น แต่ขึ้นสีแดงปนกับผลจริงตอนจะไปนำเสนอ
+    ผู้ใช้แยกไม่ออกว่าอันไหนต้องสนใจ แล้วจะเริ่มมองข้ามทุกคำเตือน
+
+    วิธีแก้คือถามเฉพาะฟอนต์ที่ติดตั้งอยู่จริง ไม่ยิง findfont แบบเดาสุ่ม
+    """
+    import logging
+
+    from src import figures
+
+    with caplog.at_level(logging.WARNING, logger="matplotlib.font_manager"):
+        files = figures._font_fallback_files()
+
+    noisy = [r.getMessage() for r in caplog.records if "not found" in r.getMessage()]
+    assert not noisy, "หาฟอนต์แล้วพ่น warning ออกมา {} บรรทัด: {}".format(
+        len(noisy), noisy[:3])
+    assert files, "ต้องได้ไฟล์ฟอนต์อย่างน้อยหนึ่งไฟล์เสมอ"
+
+
+# ===========================================================================
+# รูป .svg ต้องออกมาเหมือนเดิมทุกไบต์ ถ้าข้อมูลไม่เปลี่ยน
+# ===========================================================================
+
+SVG_TWICE_SCRIPT = """
+import sys
+import matplotlib
+matplotlib.use("Agg")
+from src.figures import setup_style, save_fig
+import matplotlib.pyplot as plt
+
+setup_style()
+fig, ax = plt.subplots(figsize=(3, 2))
+ax.plot([1, 2, 3], [2.0, 1.5, 3.25], marker="o")
+ax.set_title("Determinism check")
+save_fig(fig, sys.argv[1], "svg")
+"""
+
+
+def test_svg_output_is_byte_identical_across_separate_runs(tmp_path):
+    """
+    🔴 ไฟล์ .svg ที่เปลี่ยนทุกครั้งที่รัน ทำให้ sync ชน conflict ไม่จบ
+
+    เคสจริง 1-2 ธ.ค. 2569: ทุกครั้งที่สองเครื่องรัน figures แล้ว sync
+    git ขึ้น CONFLICT ที่ figures/*.svg ทั้ง 8-10 ไฟล์ ทั้งที่ผลเหมือนกัน
+    เพราะ matplotlib ใส่เวลาที่สร้างไฟล์ และสุ่มรหัส id ของ clip path ใหม่
+    ทุกโปรเซส ไฟล์จึงต่างกันทุกไบต์แม้ข้อมูลตรงกันเป๊ะ
+
+    ผลคือผู้ใช้ต้องแก้ conflict ทุกรอบจนเริ่มชินกับการกด --theirs รวด
+    แล้ววันหนึ่งจะกดทับผลจริงที่ต่างกันโดยไม่ทันดู
+
+    ตรึง svg.hashsalt และไม่เขียนเวลา ทำให้ไฟล์เดิมได้ไบต์เดิม
+    git จึงเห็นว่า "ไม่มีอะไรเปลี่ยน" และไม่มี conflict ให้แก้
+    """
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    script = tmp_path / "render.py"
+    script.write_text(SVG_TWICE_SCRIPT, encoding="utf-8")
+
+    env = dict(os.environ, PYTHONPATH=str(repo))
+    outs = []
+    for i in (1, 2):
+        target = tmp_path / "out{}.svg".format(i)
+        proc = subprocess.run([sys.executable, str(script), str(target)],
+                              cwd=repo, capture_output=True, text=True, env=env)
+        assert proc.returncode == 0, proc.stderr
+        outs.append(target.read_bytes())
+
+    assert outs[0] == outs[1], "รันสองครั้งได้ .svg ไม่เหมือนกัน"
