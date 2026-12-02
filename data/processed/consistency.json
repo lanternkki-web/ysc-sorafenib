@@ -1,0 +1,309 @@
+{
+  "target": "VEGFR2",
+  "receptor_a": "vegfr2_4asd",
+  "receptor_b": "vegfr2_3wzd",
+  "n_pool": 3323,
+  "k_values": [
+    10,
+    20,
+    50
+  ],
+  "rounds": 200,
+  "structure_rho": 0.41500024413147085,
+  "n_pass_a": 177,
+  "n_pass_b": 366,
+  "n_pass_both": 176,
+  "structure_blind": [
+    "craf_only",
+    "tanimoto"
+  ],
+  "rows": [
+    {
+      "method": "pareto",
+      "k": 10,
+      "overlap": 2,
+      "raw_rate": 0.2,
+      "index": 0.1975852701479022,
+      "structure_blind": false,
+      "n_selected_a": 10,
+      "n_selected_b": 10
+    },
+    {
+      "method": "random",
+      "k": 10,
+      "overlap": 0,
+      "raw_rate": 0.0,
+      "index": -0.003018412315122246,
+      "structure_blind": false,
+      "n_selected_a": 10,
+      "n_selected_b": 10
+    },
+    {
+      "method": "tanimoto",
+      "k": 10,
+      "overlap": 10,
+      "raw_rate": 1.0,
+      "index": 1.0,
+      "structure_blind": true,
+      "n_selected_a": 10,
+      "n_selected_b": 10
+    },
+    {
+      "method": "craf_only",
+      "k": 10,
+      "overlap": 10,
+      "raw_rate": 1.0,
+      "index": 1.0,
+      "structure_blind": true,
+      "n_selected_a": 10,
+      "n_selected_b": 10
+    },
+    {
+      "method": "rspi_only",
+      "k": 10,
+      "overlap": 0,
+      "raw_rate": 0.0,
+      "index": -0.003018412315122246,
+      "structure_blind": false,
+      "n_selected_a": 10,
+      "n_selected_b": 10
+    },
+    {
+      "method": "constraint_only",
+      "k": 10,
+      "overlap": 0,
+      "raw_rate": 0.0,
+      "index": -0.003018412315122246,
+      "structure_blind": false,
+      "n_selected_a": 10,
+      "n_selected_b": 10
+    },
+    {
+      "method": "pareto",
+      "k": 20,
+      "overlap": 3,
+      "raw_rate": 0.15,
+      "index": 0.14485316379049348,
+      "structure_blind": false,
+      "n_selected_a": 20,
+      "n_selected_b": 20
+    },
+    {
+      "method": "random",
+      "k": 20,
+      "overlap": 0,
+      "raw_rate": 0.0,
+      "index": -0.006055101422948834,
+      "structure_blind": false,
+      "n_selected_a": 20,
+      "n_selected_b": 20
+    },
+    {
+      "method": "tanimoto",
+      "k": 20,
+      "overlap": 20,
+      "raw_rate": 1.0,
+      "index": 1.0,
+      "structure_blind": true,
+      "n_selected_a": 20,
+      "n_selected_b": 20
+    },
+    {
+      "method": "craf_only",
+      "k": 20,
+      "overlap": 20,
+      "raw_rate": 1.0,
+      "index": 1.0,
+      "structure_blind": true,
+      "n_selected_a": 20,
+      "n_selected_b": 20
+    },
+    {
+      "method": "rspi_only",
+      "k": 20,
+      "overlap": 0,
+      "raw_rate": 0.0,
+      "index": -0.006055101422948834,
+      "structure_blind": false,
+      "n_selected_a": 20,
+      "n_selected_b": 20
+    },
+    {
+      "method": "constraint_only",
+      "k": 20,
+      "overlap": 1,
+      "raw_rate": 0.05,
+      "index": 0.04424765364819861,
+      "structure_blind": false,
+      "n_selected_a": 20,
+      "n_selected_b": 20
+    },
+    {
+      "method": "pareto",
+      "k": 50,
+      "overlap": 10,
+      "raw_rate": 0.2,
+      "index": 0.18777879621142682,
+      "structure_blind": false,
+      "n_selected_a": 50,
+      "n_selected_b": 50
+    },
+    {
+      "method": "random",
+      "k": 50,
+      "overlap": 1,
+      "raw_rate": 0.02,
+      "index": 0.005029025358997861,
+      "structure_blind": false,
+      "n_selected_a": 50,
+      "n_selected_b": 50
+    },
+    {
+      "method": "tanimoto",
+      "k": 50,
+      "overlap": 50,
+      "raw_rate": 1.0,
+      "index": 1.0,
+      "structure_blind": true,
+      "n_selected_a": 50,
+      "n_selected_b": 50
+    },
+    {
+      "method": "craf_only",
+      "k": 50,
+      "overlap": 50,
+      "raw_rate": 1.0,
+      "index": 1.0,
+      "structure_blind": true,
+      "n_selected_a": 50,
+      "n_selected_b": 50
+    },
+    {
+      "method": "rspi_only",
+      "k": 50,
+      "overlap": 3,
+      "raw_rate": 0.06,
+      "index": 0.04564008554842652,
+      "structure_blind": false,
+      "n_selected_a": 50,
+      "n_selected_b": 50
+    },
+    {
+      "method": "constraint_only",
+      "k": 50,
+      "overlap": 11,
+      "raw_rate": 0.22,
+      "index": 0.20808432630614115,
+      "structure_blind": false,
+      "n_selected_a": 50,
+      "n_selected_b": 50
+    }
+  ],
+  "deltas": [
+    {
+      "k": 10,
+      "other": "random",
+      "value": 0.20060368246302446,
+      "lo": 5.551115123125783e-17,
+      "hi": 0.4012073649260489
+    },
+    {
+      "k": 10,
+      "other": "tanimoto",
+      "value": -0.8024147298520978,
+      "lo": -1.0030184123151222,
+      "hi": -0.6018110473890734
+    },
+    {
+      "k": 10,
+      "other": "craf_only",
+      "value": -0.8024147298520978,
+      "lo": -1.0030184123151222,
+      "hi": -0.6018110473890734
+    },
+    {
+      "k": 10,
+      "other": "rspi_only",
+      "value": 0.20060368246302446,
+      "lo": 5.551115123125783e-17,
+      "hi": 0.4012073649260489
+    },
+    {
+      "k": 10,
+      "other": "constraint_only",
+      "value": 0.10030184123151221,
+      "lo": -0.20060368246302443,
+      "hi": 0.20060368246302443
+    },
+    {
+      "k": 20,
+      "other": "random",
+      "value": 0.1509082652134423,
+      "lo": -5.551115123125783e-17,
+      "hi": 0.3018165304268846
+    },
+    {
+      "k": 20,
+      "other": "tanimoto",
+      "value": -0.8551468362095065,
+      "lo": -0.9570099152285804,
+      "hi": -0.7545413260672116
+    },
+    {
+      "k": 20,
+      "other": "craf_only",
+      "value": -0.8551468362095065,
+      "lo": -1.0060551014229488,
+      "hi": -0.7545413260672116
+    },
+    {
+      "k": 20,
+      "other": "rspi_only",
+      "value": 0.1509082652134423,
+      "lo": -5.551115123125783e-17,
+      "hi": 0.3018165304268846
+    },
+    {
+      "k": 20,
+      "other": "constraint_only",
+      "value": 0.05030275507114744,
+      "lo": -0.10060551014229488,
+      "hi": 0.1509082652134423
+    },
+    {
+      "k": 50,
+      "other": "random",
+      "value": 0.16244424075771463,
+      "lo": 0.020305530094714308,
+      "hi": 0.24366636113657195
+    },
+    {
+      "k": 50,
+      "other": "tanimoto",
+      "value": -0.8122212037885732,
+      "lo": -0.9340543843568592,
+      "hi": -0.7106935533150016
+    },
+    {
+      "k": 50,
+      "other": "craf_only",
+      "value": -0.8122212037885732,
+      "lo": -0.9543599144515735,
+      "hi": -0.7106935533150016
+    },
+    {
+      "k": 50,
+      "other": "rspi_only",
+      "value": 0.1421387106630003,
+      "lo": 0.019797891842346316,
+      "hi": 0.24366636113657192
+    },
+    {
+      "k": 50,
+      "other": "constraint_only",
+      "value": 0.12183318056828597,
+      "lo": 0.040611060189428644,
+      "hi": 0.3045829514207149
+    }
+  ]
+}

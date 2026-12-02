@@ -331,3 +331,70 @@ def test_perfect_predictor_is_detected():
     rspi_iv, _c, _n = evaluate_hypothesis(rows, CONFIG)
     assert rspi_iv.value == pytest.approx(1.0)
     assert rspi_iv.excludes_zero
+
+
+# ===========================================================================
+# ดัชนีความคงเส้นคงวาแบบ Kuncheva
+# ===========================================================================
+
+def test_identical_top_k_scores_one():
+    from src.evaluate import kuncheva_index
+
+    assert kuncheva_index(10, k=10, n=1000) == pytest.approx(1.0)
+
+
+def test_random_pairs_score_about_zero():
+    """
+    🔴 หัวใจของดัชนีนี้ — สองชุดที่สุ่มล้วน ๆ ต้องได้ประมาณศูนย์
+
+    สูตรเดิม |A ∩ B| / K ไม่หักค่าที่บังเอิญซ้ำกันออก สองชุดที่สุ่มล้วน ๆ
+    จึงได้คะแนนบวกเสมอ แล้วดูเหมือนมีความคงเส้นคงวาทั้งที่ไม่มีเลย
+
+    ยิ่งกลุ่มเล็กยิ่งหลอก ถ้าเลือก 50 จาก 177 ตัว ค่าบังเอิญสูงถึง 28%
+    """
+    from src.evaluate import kuncheva_index
+
+    n, k = 1000, 50
+    expected_overlap = k * k / n            # ค่าที่คาดว่าจะซ้ำกันโดยบังเอิญ
+    assert kuncheva_index(expected_overlap, k=k, n=n) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_disjoint_top_k_scores_below_zero():
+    from src.evaluate import kuncheva_index
+
+    assert kuncheva_index(0, k=10, n=1000) < 0
+
+
+def test_small_pool_makes_the_raw_rate_misleading():
+    """
+    ตัวเลขจริงจากโครงงาน: เลือก 50 จากกลุ่มที่ผ่านเงื่อนไข 177 ตัว
+    ซ้ำกัน 10 ตัว = 20% แบบดิบ ซึ่งฟังดูดี แต่ค่าบังเอิญคือ 28%
+    ดัชนีที่หักค่าบังเอิญแล้วจึงต้องติดลบ
+    """
+    from src.evaluate import kuncheva_index
+
+    raw = 10 / 50
+    corrected = kuncheva_index(10, k=50, n=177)
+    assert raw > 0
+    assert corrected < 0, "ต่ำกว่าระดับบังเอิญแล้วต้องติดลบ"
+
+
+def test_index_is_undefined_when_k_equals_the_pool():
+    """
+    🔴 ถ้าเลือกทั้งกลุ่ม สองชุดจะเหมือนกันเสมอ ดัชนีจึงไม่มีความหมาย
+
+    ต้องล้ม ไม่ใช่คืน 1.0 ซึ่งจะอ่านเหมือนว่าคงเส้นคงวาสมบูรณ์แบบ
+    """
+    from src.errors import SetupError
+    from src.evaluate import kuncheva_index
+
+    with pytest.raises(SetupError):
+        kuncheva_index(10, k=10, n=10)
+
+
+def test_overlap_larger_than_k_is_refused():
+    from src.errors import SetupError
+    from src.evaluate import kuncheva_index
+
+    with pytest.raises(SetupError):
+        kuncheva_index(11, k=10, n=100)
