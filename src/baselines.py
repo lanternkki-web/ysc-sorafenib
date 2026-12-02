@@ -65,8 +65,20 @@ METHOD_ORDER = [
     "tanimoto",
     "craf_only",
     "rspi_only",
+    "constraint_only",
     "weighted_sum",
 ]
+
+#: วิธีพื้นฐานห้าวิธีที่ข้อเสนอข้อ 6.3 ข้อ 7 กำหนดไว้
+#: ไม่รวม weighted_sum ซึ่งเราเพิ่มเข้ามาเอง และไม่รวม pareto ซึ่งเป็นวิธีของเรา
+#:
+#: 🔴 constraint_only สำคัญเป็นพิเศษ ข้อเสนอระบุเหตุผลไว้ชัดว่า
+#: "เพื่อแยกผลของการกรองด้วยเงื่อนไขออกจากผลของการจัดอันดับแบบ Pareto"
+#: ถ้าไม่มีวิธีนี้ จะอ้างไม่ได้เลยว่าผลที่ดีมาจากแนวคิด Pareto
+#: เพราะอาจมาจากการกรองด้วยเงื่อนไขเทียบซอราเฟนิบล้วน ๆ ก็ได้
+PROPOSAL_BASELINES = (
+    "random", "tanimoto", "craf_only", "rspi_only", "constraint_only",
+)
 
 METHOD_LABELS = {
     "pareto": "Pareto front + crowding (วิธีของเรา)",
@@ -74,6 +86,7 @@ METHOD_LABELS = {
     "tanimoto": "ความคล้ายซอราเฟนิบ (Tanimoto)",
     "craf_only": "เปอร์เซ็นไทล์ C-RAF อย่างเดียว",
     "rspi_only": "RSPI อย่างเดียว (ไม่ใช้ Pareto)",
+    "constraint_only": "กรองเงื่อนไขอย่างเดียว แล้วสุ่ม",
     "weighted_sum": "ผลรวมถ่วงน้ำหนัก",
 }
 
@@ -98,6 +111,7 @@ class BaselineReport:
     selections: list[Selection] = field(default_factory=list)
     # สุ่มเก็บทุกครั้งที่ทำซ้ำ เพราะตอนที่ 10 ต้องใช้ทั้งการกระจาย
     random_repeats: dict[str, list[list[int]]] = field(default_factory=dict)
+    constraint_repeats: dict[str, list[list[int]]] = field(default_factory=dict)
 
     def by_method(self, method: str) -> list[Selection]:
         return [s for s in self.selections if s.method == method]
@@ -251,6 +265,21 @@ def run_baselines(
             note="ชุดแรกจาก {} ครั้ง — ดูการกระจายทั้งหมดที่ random_repeats"
                  .format(n_repeats))
 
+        # ---- กรองเงื่อนไขอย่างเดียว แล้วสุ่มจากตัวที่ผ่าน ----
+        # 🔴 ห้ามเรียงตามลำดับของวิธีเรา
+        # วิธีนี้มีไว้วัดว่า "ถ้ากรองด้วยเงื่อนไขแล้วหยิบมั่ว ๆ จะได้แค่ไหน"
+        # ถ้าหยิบตามลำดับ Pareto ผลจะออกมาเท่ากับวิธีเราเสมอ สรุปอะไรไม่ได้
+        passing_rows = [r for r in enriched if int(r["passes"])]
+        n_cons = min(k_eff, len(passing_rows))
+        rng_c = random.Random(seed + 1000 + k_eff)
+        cons_repeats = [select_random(passing_rows, n_cons, rng_c)
+                        for _ in range(n_repeats)]
+        report.constraint_repeats[str(k_eff)] = cons_repeats
+        add("constraint_only", cons_repeats[0] if cons_repeats else [],
+            n_repeats=n_repeats, n_pool=len(passing_rows),
+            note="สุ่มจากตัวที่ผ่านเงื่อนไข {} ตัว — ชุดแรกจาก {} ครั้ง"
+                 .format(len(passing_rows), n_repeats))
+
         # ---- ผลรวมถ่วงน้ำหนัก: กวาดทุกน้ำหนัก ----
         for w in weights:
             add("weighted_sum",
@@ -258,6 +287,26 @@ def run_baselines(
                 weight=w)
 
     return report
+
+
+def _short_by_design(sel: Selection) -> bool:
+    """
+    ข้อยกเว้นเดียวของกติก "ทุกวิธีต้องเลือกเท่ากัน"
+
+    constraint_only เลือกได้เฉพาะจากตัวที่ผ่านเงื่อนไขเทียบซอราเฟนิบ
+    ถ้ามีตัวผ่านน้อยกว่า K มันเลือกครบ K ไม่ได้จริง ๆ ไม่ใช่บั๊ก
+    และการเติมตัวที่ไม่ผ่านเข้าไปให้ครบจะทำให้มันไม่ใช่ constraint_only อีก
+
+    🔴 ยกเว้นเฉพาะกรณีที่กลุ่มเล็กกว่า K จริงเท่านั้น
+    ถ้ามีตัวผ่านมากพอแต่ยังเลือกมาไม่ครบ แปลว่าโค้ดผิด ต้องล้มเหมือนเดิม
+    และต้องรายงานจำนวนที่เลือกได้จริงทุกครั้ง ไม่ใช่ปล่อยผ่านเงียบ ๆ
+    """
+    if sel.method != "constraint_only":
+        return False
+    pool = sel.detail.get("n_pool")
+    if pool is None:
+        return False
+    return len(sel.molecule_ids) == min(sel.k, int(pool))
 
 
 def validate_fairness(report: BaselineReport) -> None:
@@ -269,7 +318,7 @@ def validate_fairness(report: BaselineReport) -> None:
     ให้พังตรงนี้ ดีกว่าปล่อยให้ไปโผล่เป็นตัวเลขสวย ๆ ในรายงาน
     """
     for s in report.selections:
-        if len(s.molecule_ids) != s.k:
+        if len(s.molecule_ids) != s.k and not _short_by_design(s):
             raise SetupError(
                 "วิธี {} ที่ K={} เลือกมา {} ตัว ไม่เท่ากับ K "
                 "— การเปรียบเทียบจะไม่ยุติธรรม"

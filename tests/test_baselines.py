@@ -78,8 +78,15 @@ def test_every_method_picks_the_same_number():
     """
     report = run_baselines(make_rows(), CONFIG)
     for k in report.k_values:
-        sizes = {len(s.molecule_ids) for s in report.selections if s.k == k}
+        # constraint_only เลือกได้เฉพาะจากตัวที่ผ่านเงื่อนไข ถ้ามีน้อยกว่า K
+        # มันเลือกครบไม่ได้จริง ๆ ซึ่งเป็นข้อจำกัดของวิธี ไม่ใช่บั๊ก
+        sizes = {len(s.molecule_ids) for s in report.selections
+                 if s.k == k and s.method != "constraint_only"}
         assert sizes == {k}, "K={} ได้จำนวนไม่เท่ากัน: {}".format(k, sizes)
+
+        for s in report.selections:
+            if s.k == k and s.method == "constraint_only":
+                assert len(s.molecule_ids) == min(k, int(s.detail["n_pool"]))
 
 
 def test_every_method_picks_from_the_same_pool():
@@ -126,7 +133,10 @@ def test_k_larger_than_pool_is_clamped_for_everyone():
     report = run_baselines(make_rows(n=8), CONFIG)
     for s in report.selections:
         assert s.k == 8
-        assert len(s.molecule_ids) == 8
+        if s.method == "constraint_only":
+            assert len(s.molecule_ids) == min(8, int(s.detail["n_pool"]))
+        else:
+            assert len(s.molecule_ids) == 8
     validate_fairness(report)
 
 
@@ -353,3 +363,79 @@ def test_missing_column_is_refused_and_names_the_column():
 def test_cli_knows_the_baselines_step():
     from src.cli import STEPS
     assert "baselines" in {name for name, _m, _d in STEPS}
+
+
+# ===========================================================================
+# วิธีพื้นฐานแบบกรองเงื่อนไขอย่างเดียว
+# ===========================================================================
+
+def test_constraint_only_is_one_of_the_five_baselines():
+    """
+    🔴 ข้อเสนอข้อ 6.3 ข้อ 7 กำหนดวิธีพื้นฐานไว้ห้าวิธี
+
+    constraint-only สำคัญเป็นพิเศษ เพราะข้อเสนอระบุเหตุผลไว้ชัดว่า
+    "เพื่อแยกผลของการกรองด้วยเงื่อนไขออกจากผลของการจัดอันดับแบบ Pareto"
+
+    ถ้าไม่มีวิธีนี้ จะอ้างไม่ได้เลยว่าผลที่ดีมาจากแนวคิด Pareto
+    เพราะอาจมาจากการกรองด้วยเงื่อนไขเทียบซอราเฟนิบล้วน ๆ ก็ได้
+    """
+    from src.baselines import PROPOSAL_BASELINES
+
+    assert "constraint_only" in PROPOSAL_BASELINES
+    assert len(PROPOSAL_BASELINES) == 5
+
+
+def test_constraint_only_picks_only_molecules_that_pass():
+    from src.baselines import run_baselines
+
+    rows = make_rows()
+    report = run_baselines(rows, CONFIG)
+    passing = {int(r["molecule_id"]) for r in rows if int(r["passes"])}
+
+    picks = [s for s in report.selections if s.method == "constraint_only"]
+    assert picks, "ไม่มีวิธี constraint_only ในผล"
+    for sel in picks:
+        assert set(sel.molecule_ids) <= passing, (
+            "เลือกโมเลกุลที่ไม่ผ่านเงื่อนไขมาด้วย")
+        assert sel.n_passing == len(sel.molecule_ids)
+
+
+def test_constraint_only_does_not_use_pareto_order():
+    """
+    🔴 ถ้าเรียงแบบเดียวกับวิธีเรา มันจะไม่ใช่ตัวเทียบอีกต่อไป
+
+    วิธีนี้มีไว้วัดว่า "ถ้ากรองด้วยเงื่อนไขแล้วหยิบมั่ว ๆ จะได้แค่ไหน"
+    ถ้าหยิบตามลำดับ Pareto ผลจะออกมาเท่ากับวิธีเราเสมอ แล้วสรุปอะไรไม่ได้เลย
+    """
+    from src.baselines import run_baselines
+
+    report = run_baselines(make_rows(), CONFIG)
+    pareto = {s.k: s.molecule_ids for s in report.selections if s.method == "pareto"}
+    cons = {s.k: s.molecule_ids for s in report.selections
+            if s.method == "constraint_only"}
+
+    same = [k for k in cons if cons[k] == pareto.get(k)]
+    assert not same, "constraint_only ให้ลำดับเดียวกับ pareto ที่ K = {}".format(same)
+
+
+def test_constraint_only_short_without_a_reason_still_fails():
+    """
+    🔴 ข้อยกเว้นต้องแคบ ไม่ใช่ใบผ่านทาง
+
+    ถ้ามีตัวผ่านเงื่อนไขมากพอแต่ยังเลือกมาไม่ครบ แปลว่าโค้ดผิด
+    ต้องล้มเหมือนวิธีอื่นทุกประการ
+    """
+    report = BaselineReport(pool_size=100, k_values=[5])
+    report.selections.append(Selection("pareto", 5, [1, 2, 3, 4, 5]))
+    report.selections.append(
+        Selection("constraint_only", 5, [1, 2, 3], detail={"n_pool": 40}))
+    with pytest.raises(SetupError, match="ไม่เท่ากับ K"):
+        validate_fairness(report)
+
+
+def test_constraint_only_short_because_the_pool_is_small_is_allowed():
+    report = BaselineReport(pool_size=100, k_values=[5])
+    report.selections.append(Selection("pareto", 5, [1, 2, 3, 4, 5]))
+    report.selections.append(
+        Selection("constraint_only", 5, [1, 2, 3], detail={"n_pool": 3}))
+    validate_fairness(report)          # ต้องไม่ล้ม
