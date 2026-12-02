@@ -1,3 +1,3 @@
-step22a (2026-12-02)
-เทสต์ชุด surrogate + cascade 60 ข้อผ่าน (ชุดเต็มกำลังรัน)
-ค่าความไม่แน่นอนของ XGBoost เปลี่ยนเป็น seed ensemble
+step22 (2026-12-02)
+821 tests
+XGBoost เป็นแบบจำลองหลัก · ค่าความไม่แน่นอนแบบ seed ensemble
