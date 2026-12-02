@@ -277,3 +277,91 @@ def test_empty_ranking_is_refused(tmp_path):
 def test_cli_knows_the_dashboard_step():
     from src.cli import STEPS
     assert "dashboard" in {name for name, _m, _d in STEPS}
+
+
+# ===========================================================================
+# ผลการวิเคราะห์เพิ่มเติมบนหน้าเดียวกัน
+# ===========================================================================
+
+def _write(path, obj):
+    import json
+    path.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+
+
+def test_missing_extra_results_are_simply_absent(tmp_path):
+    """
+    ยังไม่ได้รันขั้นตอนไหน การ์ดนั้นก็ไม่ต้องมี
+
+    dashboard ต้องเปิดได้เสมอ ไม่ว่าจะรันครบทุกขั้นตอนแล้วหรือยัง
+    """
+    from src.dashboard import load_extra_results
+
+    assert load_extra_results(tmp_path) == {}
+
+
+def test_extra_results_carry_the_numbers_that_matter(tmp_path):
+    """ตัวเลขที่จะขึ้นหน้าเว็บต้องตรงกับไฟล์ผล"""
+    from src.dashboard import load_extra_results
+
+    _write(tmp_path / "scaffold_baseline.json", {
+        "constrained": {"n": 3322, "scaffold_kept": 3322},
+        "unconstrained": {"n": 3357, "scaffold_kept": 2753},
+        "retention_gap": 0.1799225498957402,
+    })
+    _write(tmp_path / "novelty.json", {
+        "n_library": 3322, "n_known": 9896, "n_exact": 4,
+        "median_similarity": 0.5714285714285714,
+        "bands": {"คล้ายน้อย": 0, "คล้ายปานกลาง": 2333, "คล้ายมาก": 989},
+    })
+
+    got = load_extra_results(tmp_path)
+
+    assert got["scaffold_baseline"]["retention_gap"] == pytest.approx(0.17992, abs=1e-4)
+    assert got["novelty"]["n_exact"] == 4
+    assert "ml_benchmark" not in got
+    assert "rspi_alpha" not in got
+
+
+def test_a_broken_result_file_stops_everything(tmp_path):
+    """
+    🔴 ไฟล์ผลที่อ่านไม่ออกต้องล้ม ไม่ใช่ข้ามเงียบ ๆ
+
+    ถ้าข้ามไป การ์ดจะหายไปจากหน้าเว็บเหมือนกับว่ายังไม่ได้รันขั้นตอนนั้น
+    ทั้งที่รันไปแล้วและผลเสียหาย ซึ่งแยกไม่ออกจากกันเลยด้วยตาเปล่า
+    """
+    from src.dashboard import load_extra_results
+    from src.errors import SetupError
+
+    (tmp_path / "novelty.json").write_text("{ พัง", encoding="utf-8")
+
+    with pytest.raises(SetupError) as exc:
+        load_extra_results(tmp_path)
+    assert "novelty.json" in str(exc.value)
+
+
+def test_the_page_shows_the_extra_results(tmp_path):
+    """ตัวเลขต้องไปโผล่ในไฟล์ HTML จริง ไม่ใช่แค่โหลดมาเฉย ๆ"""
+    from src.dashboard import build_html
+
+    html = build_html(
+        points={"id": [], "rank": []}, structures={}, baselines={}, sets={},
+        title="t", subtitle="s",
+        extra={"novelty": {"n_library": 3322, "n_exact": 4}})
+
+    assert "3322" in html and "ความใหม่" in html
+
+
+def test_the_page_names_the_analyses_it_is_missing(tmp_path):
+    """
+    🔴 ขั้นตอนที่ยังไม่ได้รัน ต้องถูกเอ่ยชื่อออกมา ไม่ใช่แค่หายไปจากหน้า
+
+    การ์ดที่หายไปเงียบ ๆ แยกไม่ออกจากหน้าที่สมบูรณ์แล้ว ถ้าไปยืนที่บูธ
+    แล้วกรรมการถามถึงผลที่รันไว้แล้วแต่ลืม sync มา จะไม่มีทางรู้ตัวเลย
+    """
+    from src.dashboard import EXTRA_FILES, missing_extra
+
+    _write(tmp_path / "novelty.json", {"n_library": 1})
+
+    missing = missing_extra(tmp_path)
+    assert "novelty" not in missing
+    assert set(missing) == set(EXTRA_FILES) - {"novelty"}

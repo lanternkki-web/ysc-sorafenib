@@ -56,6 +56,8 @@ class DashboardReport:
     n_passing: int = 0
     front_size: int = 0
     baselines: list[str] = field(default_factory=list)
+    extra: list[str] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)
     has_second_set: bool = False
     size_bytes: int = 0
     path: str = ""
@@ -68,6 +70,49 @@ class DashboardReport:
 # ===========================================================================
 # การเตรียมข้อมูล
 # ===========================================================================
+
+# ไฟล์ผลของขั้นตอนวิเคราะห์ที่ไม่ได้อยู่ในกราฟหลัก
+# แต่เป็นคำตอบของคำถามที่กรรมการถามแน่ ๆ จึงต้องอยู่หน้าเดียวกัน
+EXTRA_FILES = {
+    "scaffold_baseline": "scaffold_baseline.json",
+    "ml_benchmark": "ml_benchmark.json",
+    "rspi_alpha": "rspi_alpha.json",
+    "novelty": "novelty.json",
+}
+
+
+def missing_extra(processed: Path) -> list[str]:
+    """ขั้นตอนวิเคราะห์เพิ่มเติมที่ยังไม่มีไฟล์ผล"""
+    return [key for key, name in EXTRA_FILES.items()
+            if not (Path(processed) / name).exists()]
+
+
+def load_extra_results(processed: Path) -> dict[str, Any]:
+    """
+    อ่านผลการวิเคราะห์เพิ่มเติม ไฟล์ไหนยังไม่มีก็ข้ามไป
+
+    🔴 ไฟล์ที่อ่านไม่ออกต้องล้ม ไม่ใช่ข้ามเงียบ ๆ
+    ------------------------------------------------------------------
+    ถ้าข้ามไป การ์ดจะหายไปจากหน้าเว็บเหมือนกับว่ายังไม่ได้รันขั้นตอนนั้น
+    ทั้งที่รันไปแล้วและผลเสียหาย สองกรณีนี้แยกไม่ออกด้วยตาเปล่า
+    แล้วจะไปยืนตอบกรรมการว่า "ยังไม่ได้ทำ" ทั้งที่ทำไปแล้ว
+    """
+    out: dict[str, Any] = {}
+    for key, name in EXTRA_FILES.items():
+        path = Path(processed) / name
+        if not path.exists():
+            continue
+        try:
+            with open(path, encoding="utf-8") as fh:
+                out[key] = json.load(fh)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise SetupError(
+                "อ่านไฟล์ผลไม่ออก: {}\n"
+                "  {}\n"
+                "  ไฟล์เสียหาย ลองรันขั้นตอนที่สร้างไฟล์นี้ใหม่"
+                .format(name, exc)) from exc
+    return out
+
 
 def read_ranking(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
@@ -226,6 +271,33 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
                    border: 1px solid var(--line); border-radius: 4px;
                    background: #fff; }
   .note { font-size: 11px; color: var(--muted); margin-top: 7px; line-height: 1.5; }
+
+  /* แถบผลการวิเคราะห์เพิ่มเติม ตัวเลขล้วน ไม่ต้องอธิบายยาว */
+  .results { display: grid; gap: 12px; padding: 0 14px 18px;
+             grid-template-columns: repeat(auto-fit, minmax(265px, 1fr)); }
+  .results .card h2 { display: flex; justify-content: space-between;
+                      align-items: baseline; gap: 8px; }
+  .big { font-size: 27px; font-weight: 600; color: var(--craf);
+         font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .big small { font-size: 12px; font-weight: 400; color: var(--muted); }
+  .bars { margin: 9px 0 4px; }
+  .bar { display: flex; align-items: center; gap: 7px; font-size: 12px;
+         margin-bottom: 5px; }
+  .bar .lab { flex: 0 0 86px; color: #7f8c8d; }
+  .bar .track { flex: 1 1 auto; height: 13px; background: #eef2f3;
+                border-radius: 3px; overflow: hidden; }
+  .bar .fill { height: 100%; background: var(--craf); }
+  .bar .fill.alt { background: var(--muted); }
+  .bar .val { flex: 0 0 48px; text-align: right;
+              font-variant-numeric: tabular-nums; }
+  .results table td.v { font-variant-numeric: tabular-nums; }
+  .tag { font-size: 11px; padding: 1px 6px; border-radius: 9px;
+         white-space: nowrap; }
+  .tag.win { background: #e8f6f3; color: #0e6655; }
+  .tag.same { background: #fdf2e3; color: #9c640c; }
+  .warn { font-size: 11px; color: #9c640c; background: #fdf2e3;
+          border-radius: 4px; padding: 6px 8px; margin-top: 8px;
+          line-height: 1.5; }
 </style>
 </head>
 <body>
@@ -268,6 +340,8 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
     </div>
   </div>
 </div>
+
+<div class="results" id="results"></div>
 
 <script>
 const DATA = __DATA__;
@@ -441,7 +515,151 @@ function bindHover() {
   }
   draw();
   bindHover();
+  drawResults();
 })();
+
+// ===========================================================================
+// แถบผลการวิเคราะห์เพิ่มเติม
+//
+// ขั้นตอนไหนยังไม่ได้รัน การ์ดนั้นก็ไม่ขึ้น ไม่ต้องมีช่องว่างหรือขีดกลาง
+// เพราะช่องว่างบนจอทำให้คนดูคิดว่าผลเป็นศูนย์ ไม่ใช่ว่ายังไม่ได้ทำ
+// ===========================================================================
+
+function el(tag, cls, html) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html !== undefined) e.innerHTML = html;
+  return e;
+}
+
+function pct(x) { return (100 * x).toFixed(1) + "%"; }
+function num(x) { return x.toLocaleString("en-US"); }
+
+function card(title, badge) {
+  const c = el("div", "card");
+  c.appendChild(el("h2", null,
+    "<span>" + title + "</span>" + (badge || "")));
+  return c;
+}
+
+function bar(label, value, alt) {
+  const b = el("div", "bar");
+  b.appendChild(el("span", "lab", label));
+  const track = el("div", "track");
+  track.appendChild(el("div", "fill" + (alt ? " alt" : "")))
+       .style.width = (100 * value).toFixed(1) + "%";
+  b.appendChild(track);
+  b.appendChild(el("span", "val", pct(value)));
+  return b;
+}
+
+function rows(pairs) {
+  const t = el("table");
+  pairs.forEach(function (p) {
+    const tr = el("tr");
+    tr.appendChild(el("td", "k", p[0]));
+    tr.appendChild(el("td", "v", p[1]));
+    t.appendChild(tr);
+  });
+  return t;
+}
+
+function cardScaffold(d) {
+  const c = card("การคุมโครงสร้างแกน");
+  const bars = el("div", "bars");
+  bars.appendChild(bar("คุมแกน", d.constrained.scaffold_kept / d.constrained.n));
+  bars.appendChild(bar("ไม่คุมแกน",
+    d.unconstrained.scaffold_kept / d.unconstrained.n, true));
+  c.appendChild(bars);
+  c.appendChild(el("div", "big",
+    "+" + (100 * d.retention_gap).toFixed(1)
+    + " <small>จุดเปอร์เซ็นต์ ของการคงแกน diaryl urea</small>"));
+  return c;
+}
+
+function cardMl(d) {
+  const best = d.paired_spearman_delta.length
+    ? d.paired_spearman_delta[0].best : null;
+  const verdict = {};
+  d.paired_spearman_delta.forEach(function (p) {
+    verdict[p.other] = (p.lo > 0 || p.hi < 0)
+      ? "<span class='tag win'>" + best + " ดีกว่า</span>"
+      : "<span class='tag same'>ไม่ต่าง</span>";
+  });
+  const c = card("เทียบโมเดลเรียนรู้ของเครื่อง",
+    "<small style='color:#95a5a6;font-weight:400'>Spearman</small>");
+  const t = el("table");
+  d.results.forEach(function (r) {
+    const tr = el("tr");
+    tr.appendChild(el("td", "k", r.name));
+    tr.appendChild(el("td", "v", r.metrics.spearman.value.toFixed(3)));
+    tr.appendChild(el("td", "v", verdict[r.name] || ""));
+    t.appendChild(tr);
+  });
+  c.appendChild(t);
+  c.appendChild(el("div", "note",
+    num(d.n_molecules) + " โมเลกุล · แบ่ง " + d.n_splits
+    + " ส่วนตาม scaffold · bootstrap แบบจับคู่"));
+  return c;
+}
+
+function cardAlpha(d) {
+  const top = d.points.reduce(function (a, b) {
+    return b.value > a.value ? b : a; });
+  const c = card("RSPI แบบถ่วงน้ำหนัก");
+  c.appendChild(el("div", "big",
+    top.value.toFixed(3)
+    + " <small>Spearman สูงสุด ที่ alpha = " + top.alpha.toFixed(2) + "</small>"));
+  c.appendChild(rows([
+    ["ช่วง 95%", "[" + top.lo.toFixed(3) + ", " + top.hi.toFixed(3) + "]"],
+    ["คู่ที่สูตรเดิมแยกไม่ออก", num(d.n_tie_pairs)],
+    ["ใน " + d.n_top_checked + " อันดับแรกที่เงื่อนไขตัดออก", d.n_excluded],
+  ]));
+  if (!d.recommend_new_alpha) {
+    c.appendChild(el("div", "warn",
+      "ยังไม่มี alpha ไหนชนะสูตรเดิมออกนอกช่วงความเชื่อมั่น "
+      + "ผลหลักจึงรายงานด้วย alpha = 0.50 ตามที่ประกาศไว้"));
+  }
+  return c;
+}
+
+function cardNovelty(d) {
+  const c = card("ความใหม่เทียบ ChEMBL");
+  c.appendChild(el("div", "big",
+    num(d.n_library - d.n_exact) + " <small>จาก " + num(d.n_library)
+    + " ตัว ไม่ซ้ำกับสารที่มีรายงานแล้ว</small>"));
+  c.appendChild(rows([
+    ["ซ้ำพอดี", num(d.n_exact) + " ตัว"],
+    ["สารอ้างอิงที่เทียบ", num(d.n_known) + " ตัว"],
+    ["Tanimoto ใกล้สุด (มัธยฐาน)", d.median_similarity.toFixed(3)],
+  ]));
+  return c;
+}
+
+// 🔴 เป็นฟังก์ชัน ไม่ใช่ const
+// init() ถูกเรียกก่อนบรรทัดนี้ ถ้าเก็บรายการไว้ใน const จะได้
+//     ReferenceError: Cannot access 'CARDS' before initialization
+// แล้วแถบผลทั้งแถบหายไปเงียบ ๆ โดยหน้าอื่นยังทำงานปกติ ไม่มีอะไรฟ้อง
+// การประกาศแบบ function ถูกยกขึ้นไปก่อนเสมอ ลำดับจึงไม่สำคัญอีกต่อไป
+function cardBuilders() {
+  return [
+    ["scaffold_baseline", cardScaffold],
+    ["ml_benchmark", cardMl],
+    ["rspi_alpha", cardAlpha],
+    ["novelty", cardNovelty],
+  ];
+}
+
+function drawResults() {
+  const host = document.getElementById("results");
+  if (!host) return;
+  const extra = DATA.extra || {};
+  cardBuilders().forEach(function (pair) {
+    const d = extra[pair[0]];
+    if (!d) return;                       // ยังไม่ได้รันขั้นตอนนี้
+    host.appendChild(pair[1](d));
+  });
+}
 </script>
 </body>
 </html>
@@ -459,6 +677,7 @@ def build_html(
     sets: Mapping[str, Any],
     title: str,
     subtitle: str,
+    extra: Mapping[str, Any] | None = None,
 ) -> str:
     """
     ประกอบหน้าเว็บเป็นไฟล์เดียว
@@ -474,6 +693,7 @@ def build_html(
         "baselines": {k: list(v) for k, v in baselines.items()},
         "sets": dict(sets),
         "meta": {"n_structures": len(structures)},
+        "extra": dict(extra or {}),
     }
     data_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
@@ -570,7 +790,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 " · เปิดได้โดยไม่ต้องต่อเน็ต".format(
                     report.n_molecules, report.n_passing, report.front_size))
 
-    html = build_html(points, structures, baselines, sets, title, subtitle)
+    try:
+        extra = load_extra_results(processed)
+    except SetupError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    report.extra = sorted(extra)
+    report.missing = missing_extra(processed)
+
+    html = build_html(points, structures, baselines, sets, title, subtitle,
+                      extra=extra)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
@@ -595,6 +824,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                                   len(report.baselines) or "-"))
     print("  {:<40}{:>9.1f} MB".format("ขนาดไฟล์ (เพดาน {:.0f} MB)".format(
         args.limit_mb), report.size_mb))
+    print("  {:<40}{:>12}".format("ผลวิเคราะห์เพิ่มเติมบนหน้า",
+                                  len(report.extra) or "-"))
+    for key in report.extra:
+        print("      {}".format(key))
+    if report.missing:
+        # 🔴 เอ่ยชื่อสิ่งที่ยังไม่มี การ์ดที่หายไปเงียบ ๆ
+        # แยกไม่ออกจากหน้าที่สมบูรณ์แล้ว
+        print()
+        print("  ยังไม่มีผลของขั้นตอนเหล่านี้ จึงไม่มีการ์ดบนหน้า")
+        for key in report.missing:
+            print("      {:<24}python -m src.cli {}".format(
+                key, key.replace("_", "-")))
     print()
     print("  {}".format(out))
     print()
