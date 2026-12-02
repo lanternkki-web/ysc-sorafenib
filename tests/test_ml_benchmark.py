@@ -329,3 +329,65 @@ def test_two_models_that_barely_differ_are_not_called_a_winner():
 
     d = paired_delta(y, a, b, rounds=300, seed=11)
     assert d.lo <= 0 <= d.hi, "ช่วงต้องคร่อมศูนย์ จึงสรุปว่าไม่ต่าง"
+
+
+# ===========================================================================
+# คู่ที่สูสีที่สุด ต้องตรวจครบทุกตัววัด ไม่ใช่แค่ Spearman
+# ===========================================================================
+
+def test_runner_up_is_checked_on_every_metric():
+    """
+    🔴 Spearman ตัวเดียวตอบไม่ได้ว่า "ดีกว่า" หรือไม่
+
+    เคสจริง 2 ธ.ค. 2569: XGBoost นำ LightGBM ทุกตัวเลขดิบ และ top-50
+    ต่างกันถึง 14 จุด ถ้าดูแค่ Spearman แล้วบอกว่า "ไม่ต่าง" จะมีคนแย้งทันที
+    ว่า top-50 ต่างกันชัดขนาดนั้นทำไมถึงบอกว่าเท่ากัน
+
+    คำตอบที่ถูกต้องคือทดสอบ top-50 แบบจับคู่ด้วย ไม่ใช่เลี่ยงคำถาม
+    """
+    import numpy as np
+
+    from src.ml_benchmark import BenchmarkReport, Interval, ModelResult
+
+    rng = np.random.default_rng(0)
+    y = rng.normal(size=300)
+    good = y + rng.normal(scale=0.3, size=300)
+    nearly = y + rng.normal(scale=0.31, size=300)
+    poor = y + rng.normal(scale=2.0, size=300)
+
+    def mk(name, pred, rho):
+        return ModelResult(
+            name=name, metrics={"spearman": Interval(rho, rho - 0.01, rho + 0.01)},
+            overlap={}, fit_seconds=1.0, n=len(y), oof=pred)
+
+    rep = BenchmarkReport(
+        receptor="r", n_molecules=len(y), n_splits=5, n_features=10,
+        k_values=[10, 50],
+        results=[mk("a", good, 0.90), mk("b", nearly, 0.89), mk("c", poor, 0.40)],
+        skipped={}, versions={}, y_true=y, bootstrap_rounds=200, seed=1)
+
+    detail = rep.runner_up_detail()
+
+    assert detail is not None
+    best, other, metrics = detail
+    assert (best, other) == ("a", "b"), "ต้องเทียบกับคู่ที่สูสีที่สุด ไม่ใช่ตัวที่แย่ที่สุด"
+    assert {"spearman", "rmse", "mae"} <= set(metrics)
+    assert "top-10" in metrics and "top-50" in metrics
+    for name, iv in metrics.items():
+        assert iv.lo <= iv.value <= iv.hi, name
+
+
+def test_no_runner_up_when_there_is_only_one_model():
+    import numpy as np
+
+    from src.ml_benchmark import BenchmarkReport, Interval, ModelResult
+
+    y = np.arange(50, dtype=float)
+    rep = BenchmarkReport(
+        receptor="r", n_molecules=50, n_splits=5, n_features=4, k_values=[10],
+        results=[ModelResult(name="a",
+                             metrics={"spearman": Interval(0.9, 0.8, 1.0)},
+                             overlap={}, fit_seconds=1.0, n=50, oof=y)],
+        skipped={}, versions={}, y_true=y, bootstrap_rounds=50, seed=1)
+
+    assert rep.runner_up_detail() is None

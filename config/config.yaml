@@ -384,16 +384,37 @@ select:
 #    ห้ามนำไปคิด RSPI หรือจัดอันดับผลสุดท้ายเด็ดขาด (หลักการออกแบบข้อ 4)
 # ---------------------------------------------------------------------------
 surrogate:
-  algo: "RandomForestRegressor"
+  algo: "XGBRegressor"
 
-  # เลือก Random Forest เพราะให้ค่าความไม่แน่นอนมาฟรีจากการกระจายของต้นไม้
-  # โดยไม่ต้องเทรนโมเดลตัวที่สอง ซึ่งจำเป็นต่อ active learning ในตอนที่ 7
+  # ข้อเสนอข้อ 6.4 กำหนด "การถดถอยแบบ gradient boosting" เป็นแบบจำลองหลัก
+  # เดิมระบุ LightGBM ไว้ในวงเล็บ แต่โค้ดกลับใช้ random forest ซึ่งข้อเสนอ
+  # ให้เป็นแค่ตัวอ้างอิง ผู้เชี่ยวชาญแนะนำ XGBoost จึงเปลี่ยนตัวที่นำมาใช้
+  # วิธีการยังเป็น gradient boosting เหมือนเดิม
+  #
+  # 🔴 ค่าทั้งหมดต้องตรงกับ _make_xgb ใน src/ml_benchmark.py
+  #    ถ้าไม่ตรง ผลการเทียบโมเดลจะไม่ได้พูดถึงโมเดลที่เราใช้จริง
+  #    มีเทสต์คุมไว้แล้ว: test_the_model_we_run_is_the_model_we_benchmarked
+  #
+  # 🔴 device: cpu และ n_jobs คงที่ ห้ามเอาออก
+  #    บนเครื่องที่มี GPU XGBoost จะเลือกใช้ GPU เอง ซึ่งรวมเลขทศนิยม
+  #    คนละลำดับกับ CPU แล้วผลจะไม่ตรงกันข้ามเครื่อง (เคสจริง 1 ธ.ค. 2569)
+  #
+  # ค่าความไม่แน่นอนสำหรับ active learning มาจาก quantile regression
+  # ที่ 0.1 และ 0.9 เพิ่มอีกสองตัว เพราะ XGBoost ไม่มีการกระจายของต้นไม้
+  # แบบ random forest ดูคลาส Surrogate ใน src/surrogate.py
   hyperparams:
-    n_estimators: 500
-    min_samples_leaf: 1
-    max_features: "sqrt"
+    n_estimators: 400
+    learning_rate: 0.05
+    max_depth: 6
+    min_child_weight: 3
+    subsample: 0.8
+    colsample_bytree: 0.6
+    reg_lambda: 1.0
     random_state: 42
-    n_jobs: -1
+    n_jobs: 4
+    tree_method: "hist"
+    device: "cpu"
+    verbosity: 0
 
   # ข้อมูลขั้นต่ำที่ยอมให้เทรน ต่ำกว่านี้จะปฏิเสธ
   # โมเดลที่เทรนจากข้อมูลน้อยเกินไปยังคืนตัวเลขออกมาได้ตามปกติ

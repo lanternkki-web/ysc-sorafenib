@@ -256,6 +256,112 @@ def _load_training_rows(db: Database, receptor_id: int) -> list[Any]:
     ).fetchall()
 
 
+# ===========================================================================
+# ตัวสร้างโมเดลร่วม
+#
+# 🔴 ที่เดียวในโครงงานที่สร้างโมเดล surrogate
+# ---------------------------------------------------------------------------
+# เดิม src/surrogate.py และ src/cascade.py ต่างเขียน RandomForestRegressor
+# ของตัวเองแยกกัน ซึ่งอันตราย เพราะ cascade มีหน้าที่จำลองว่า active learning
+# จะได้ผลแค่ไหน ถ้ามันเทรนคนละโมเดลกับที่ใช้จริง สิ่งที่วัดได้จะไม่ใช่
+# สิ่งที่จะเกิดขึ้นจริง และไม่มีอะไรฟ้องเลยเพราะตัวเลขยังออกมาปกติ
+#
+# ทำไมเป็น XGBoost
+# ---------------------------------------------------------------------------
+# ข้อเสนอข้อ 6.4 กำหนด "การถดถอยแบบ gradient boosting" เป็นแบบจำลองหลัก
+# เดิมระบุ LightGBM ไว้ในวงเล็บ แต่โค้ดกลับใช้ random forest ซึ่งข้อเสนอ
+# ให้เป็นแค่ตัวอ้างอิง ผู้เชี่ยวชาญแนะนำให้ใช้ XGBoost จึงเปลี่ยนตัวที่
+# นำมาใช้ โดยวิธีการยังเป็น gradient boosting เหมือนเดิม
+#
+# 🔴 ห้ามเขียนในเล่มว่า XGBoost ดีกว่า LightGBM
+# ทดสอบแบบจับคู่ครบหกตัววัดแล้ว ช่วงความเชื่อมั่นคร่อมศูนย์ทั้งหมด
+# ที่เขียนได้คือ XGBoost ดีกว่า ridge และ random forest อย่างมีนัยสำคัญ
+# ===========================================================================
+
+#: ควอนไทล์ที่ใช้หาค่าความไม่แน่นอนของโมเดลที่ไม่มีการกระจายของต้นไม้
+QUANTILE_LOW, QUANTILE_HIGH = 0.1, 0.9
+
+SURROGATE_ALGOS = ("RandomForestRegressor", "XGBRegressor")
+
+
+class Surrogate:
+    """
+    โมเดลทำนายคะแนน docking พร้อมค่าความไม่แน่นอนรายโมเลกุล
+
+    ค่าความไม่แน่นอนคือหัวใจของกลยุทธ์ uncertainty และ ucb ในตอนที่ 7
+    โมเดลสองตระกูลหามันคนละวิธี
+
+      RandomForestRegressor   ส่วนเบี่ยงเบนมาตรฐานของค่าทำนายข้ามต้นไม้
+      XGBRegressor            ครึ่งหนึ่งของความกว้างช่วง q10 ถึง q90
+                              จาก quantile regression สองตัวเพิ่ม
+
+    ทั้งสองวิธีตอบคำถามเดียวกันคือ "โมเดลมั่นใจกับโมเลกุลตัวนี้แค่ไหน"
+    และสูงขึ้นเมื่อโมเลกุลอยู่นอกบริเวณที่เคยเห็นข้อมูลมา
+    """
+
+    def __init__(self, algo: str, hyperparams: Mapping[str, Any]):
+        self.algo = str(algo)
+        self.hyperparams = dict(hyperparams)
+        self._mean = None
+        self._lo = None
+        self._hi = None
+
+    # -- การสร้างตัวประมาณค่าแต่ละตัว --------------------------------------
+    def _new(self, **extra: Any):
+        params = dict(self.hyperparams)
+        params.update(extra)
+        if self.algo == "RandomForestRegressor":
+            from sklearn.ensemble import RandomForestRegressor
+            return RandomForestRegressor(**params)
+        from xgboost import XGBRegressor
+        return XGBRegressor(**params)
+
+    def fit(self, X, y) -> "Surrogate":
+        self._mean = self._new()
+        self._mean.fit(X, y)
+        if self.algo == "XGBRegressor":
+            self._lo = self._new(objective="reg:quantileerror",
+                                 quantile_alpha=QUANTILE_LOW)
+            self._lo.fit(X, y)
+            self._hi = self._new(objective="reg:quantileerror",
+                                 quantile_alpha=QUANTILE_HIGH)
+            self._hi.fit(X, y)
+        return self
+
+    def predict(self, X) -> np.ndarray:
+        return self.predict_with_uncertainty(X)[0]
+
+    def predict_with_uncertainty(self, X) -> tuple[np.ndarray, np.ndarray]:
+        """คืน (ค่าทำนาย, ค่าความไม่แน่นอน) ของทุกแถวใน X"""
+        if self._mean is None:
+            raise ValueError("ยังไม่ได้เทรนโมเดล")
+
+        if self.algo == "RandomForestRegressor":
+            # คำนวณค่าเฉลี่ยจาก estimators_ เอง เพื่อให้ค่าเฉลี่ยกับส่วน
+            # เบี่ยงเบนมาตรฐานมาจากตัวเลขชุดเดียวกันแน่นอน
+            per_tree = np.stack([est.predict(X) for est in self._mean.estimators_])
+            return per_tree.mean(axis=0), per_tree.std(axis=0)
+
+        mean = np.asarray(self._mean.predict(X), dtype=np.float64)
+        lo = np.asarray(self._lo.predict(X), dtype=np.float64)
+        hi = np.asarray(self._hi.predict(X), dtype=np.float64)
+        # ควอนไทล์ที่เทรนแยกกันสลับกันได้เมื่อข้อมูลน้อย จึงบังคับไม่ให้ติดลบ
+        return mean, np.abs(hi - lo) / 2.0
+
+
+def build_surrogate(config: Mapping[str, Any]) -> Surrogate:
+    """สร้างโมเดล surrogate ตามที่ config กำหนด"""
+    scfg = config["surrogate"]
+    algo = str(scfg["algo"])
+    if algo not in SURROGATE_ALGOS:
+        raise SetupError(
+            "ไม่รู้จักโมเดล surrogate ชื่อ {!r}\n"
+            "  ที่ใช้ได้: {}\n"
+            "  แก้ที่ config/config.yaml ใต้ surrogate.algo"
+            .format(algo, ", ".join(SURROGATE_ALGOS)))
+    return Surrogate(algo, scfg.get("hyperparams", {}))
+
+
 def conformal_delta(residuals: Sequence[float], quantile: float) -> float:
     """
     ควอนไทล์แบบ split-conformal ของ residual ด้านเดียว
@@ -287,7 +393,6 @@ def train_surrogate(
     แล้วบันทึกแถวใน models พร้อม provenance ครบถ้วน
     """
     from scipy.stats import spearmanr
-    from sklearn.ensemble import RandomForestRegressor
 
     scfg = config["surrogate"]
     rows = _load_training_rows(db, receptor_id)
@@ -308,7 +413,7 @@ def train_surrogate(
     )
 
     hyperparams = dict(scfg["hyperparams"])
-    model = RandomForestRegressor(**hyperparams)
+    model = build_surrogate(config)
     model.fit(X[fit_idx], y[fit_idx])
 
     # ---- delta แบบ split-conformal บนชุดที่โมเดลไม่เคยเห็น ----
@@ -361,9 +466,9 @@ def predict_and_store(
     ทำนายคะแนนของโครงสร้างทุกตัว (หรือเฉพาะที่ระบุ) แล้วบันทึกลง predictions
     คืนจำนวนแถวที่เขียน
 
-    uncertainty = ส่วนเบี่ยงเบนมาตรฐานของค่าทำนายข้าม estimators_
-    ตามที่ schema.sql นิยามไว้ ค่านี้คือ "ต้นไม้แต่ละต้นเห็นไม่ตรงกันแค่ไหน"
-    ซึ่งสูงเมื่อโมเลกุลอยู่นอกบริเวณที่โมเดลเคยเห็นข้อมูลมา
+    uncertainty = "โมเดลมั่นใจกับโมเลกุลตัวนี้แค่ไหน" ซึ่งสูงเมื่อโมเลกุล
+    อยู่นอกบริเวณที่โมเดลเคยเห็นข้อมูลมา แต่ละตระกูลโมเดลหามันคนละวิธี
+    รายละเอียดอยู่ที่คลาส Surrogate
     """
     if trained.feature_spec.hash() != FeatureSpec.from_config(config).hash():
         raise ValueError(
@@ -385,11 +490,7 @@ def predict_and_store(
 
     X = featurize([r["smiles"] for r in rows], config)
 
-    # คำนวณค่าเฉลี่ยจาก estimators_ เองแทนการเรียก model.predict
-    # เพื่อให้ค่าเฉลี่ยกับส่วนเบี่ยงเบนมาตรฐานมาจากตัวเลขชุดเดียวกันแน่นอน
-    per_tree = np.stack([est.predict(X) for est in trained.model.estimators_])
-    mean = per_tree.mean(axis=0)
-    std = per_tree.std(axis=0)
+    mean, std = trained.model.predict_with_uncertainty(X)
 
     now = time.time()
     payload = [

@@ -170,7 +170,10 @@ CREATE TABLE IF NOT EXISTS models (
 
 -- ---------------------------------------------------------------------------
 -- predictions : ค่าที่โมเดลทำนาย + ความไม่แน่นอน
---   uncertainty = ส่วนเบี่ยงเบนมาตรฐานของค่าทำนายข้าม estimators_ ของ RandomForest
+--   uncertainty = "โมเดลมั่นใจกับโมเลกุลตัวนี้แค่ไหน" สูง = มั่นใจน้อย
+--     RandomForestRegressor  ส่วนเบี่ยงเบนมาตรฐานของค่าทำนายข้าม estimators_
+--     XGBRegressor           ครึ่งหนึ่งของความกว้างช่วง q10 ถึง q90
+--   วิธีคำนวณขึ้นกับ models.algo ของแถวนั้น ดูคลาส Surrogate ใน src/surrogate.py
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS predictions (
     id                 INTEGER PRIMARY KEY,

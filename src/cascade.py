@@ -290,19 +290,16 @@ def _fit_predict(
     สิ่งที่วัดในการจำลองคือสิ่งเดียวกับที่จะเกิดขึ้นจริงตอนใช้งาน
     ไม่ใช่โมเดลคนละตัวที่บังเอิญชื่อเหมือนกัน
     """
-    from sklearn.ensemble import RandomForestRegressor
-
-    from .surrogate import featurize
+    from .surrogate import build_surrogate, featurize
 
     X_train = featurize([smiles_by_id[i] for i in train_ids], config)
     y_train = np.asarray([float(true_affinity[i]) for i in train_ids])
 
-    model = RandomForestRegressor(**dict(config["surrogate"]["hyperparams"]))
+    model = build_surrogate(config)
     model.fit(X_train, y_train)
 
     X_pool = featurize([smiles_by_id[i] for i in pool_ids], config)
-    per_tree = np.stack([est.predict(X_pool) for est in model.estimators_])
-    return per_tree.mean(axis=0), per_tree.std(axis=0)
+    return model.predict_with_uncertainty(X_pool)
 
 
 def simulate_strategy(

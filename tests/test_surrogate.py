@@ -179,10 +179,17 @@ def test_uncertainty_is_the_spread_across_trees(tmp_path, base_config):
         (trained.model_id,)).fetchone()
 
     X = featurize([row["smiles"]], base_config)
-    per_tree = np.array([est.predict(X)[0] for est in trained.model.estimators_])
 
-    assert row["predicted_affinity"] == pytest.approx(float(per_tree.mean()), abs=1e-6)
-    assert row["uncertainty"] == pytest.approx(float(per_tree.std()), abs=1e-6)
+    # ค่าที่เก็บต้องตรงกับที่โมเดลบอก ไม่ว่าโมเดลจะเป็นตระกูลไหน
+    mean, std = trained.model.predict_with_uncertainty(X)
+    assert row["predicted_affinity"] == pytest.approx(float(mean[0]), abs=1e-6)
+    assert row["uncertainty"] == pytest.approx(float(std[0]), abs=1e-6)
+
+    # และสำหรับ random forest ค่านั้นต้องเป็นการกระจายข้ามต้นไม้จริง ๆ
+    if trained.model.algo == "RandomForestRegressor":
+        per_tree = np.array(
+            [est.predict(X)[0] for est in trained.model._mean.estimators_])
+        assert row["uncertainty"] == pytest.approx(float(per_tree.std()), abs=1e-6)
     db.close()
 
 
@@ -254,7 +261,8 @@ def test_training_records_full_provenance(tmp_path, base_config):
     assert row["run_id"] == run_id
     assert row["receptor_id"] == receptor_id
     assert row["al_round"] == 2
-    assert row["algo"] == "RandomForestRegressor"
+    # บันทึกชื่อโมเดลที่ใช้จริง ไม่ใช่ชื่อที่ตายตัว เพราะเปลี่ยนได้ใน config
+    assert row["algo"] == base_config["surrogate"]["algo"]
     assert row["n_train"] == trained.n_train
     assert row["feature_spec_hash"] == FeatureSpec.from_config(base_config).hash()
     assert row["hyperparams_json"], "ต้องบันทึกพารามิเตอร์ที่ใช้เทรนไว้ด้วย"
@@ -316,3 +324,125 @@ def test_cli_knows_surrogate_step():
     """CLI รวมต้องรู้จักขั้นตอนนี้ ไม่งั้นผู้ใช้หาไม่เจอว่ามีเครื่องมือนี้อยู่"""
     from src.cli import STEPS
     assert "surrogate" in {name for name, _module, _desc in STEPS}
+
+
+# ===========================================================================
+# โมเดลหลัก — เปลี่ยนเป็น XGBoost ตามคำแนะนำของผู้เชี่ยวชาญ
+# ===========================================================================
+
+def _toy(n=240, seed=0):
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n, 12))
+    y = 2.0 * X[:, 0] - 1.5 * X[:, 1] + rng.normal(scale=0.3, size=n)
+    return X, y
+
+
+def _cfg(algo, hyperparams):
+    return {"surrogate": {"algo": algo, "hyperparams": dict(hyperparams)},
+            "select": {"random_seed": 42}}
+
+
+def test_random_forest_still_works(monkeypatch):
+    """ของเดิมต้องไม่พัง ผลเก่าที่รันไว้แล้วต้องยังสร้างซ้ำได้"""
+    from src.surrogate import build_surrogate
+
+    X, y = _toy()
+    model = build_surrogate(_cfg("RandomForestRegressor",
+                                 {"n_estimators": 30, "random_state": 42}))
+    model.fit(X, y)
+    mean, std = model.predict_with_uncertainty(X)
+
+    assert mean.shape == (len(y),) and std.shape == (len(y),)
+    assert (std >= 0).all()
+
+
+def test_xgboost_gives_mean_and_uncertainty():
+    """XGBoost ไม่มี estimators_ จึงต้องมีวิธีหาค่าความไม่แน่นอนของตัวเอง"""
+    from src.surrogate import build_surrogate
+
+    X, y = _toy()
+    model = build_surrogate(_cfg("XGBRegressor",
+                                 {"n_estimators": 60, "random_state": 42}))
+    model.fit(X, y)
+    mean, std = model.predict_with_uncertainty(X)
+
+    assert mean.shape == (len(y),) and std.shape == (len(y),)
+    assert (std >= 0).all()
+    import numpy as np
+    assert np.corrcoef(mean, y)[0, 1] > 0.8, "ทำนายไม่ได้เรื่องเลย"
+
+
+def test_uncertainty_must_actually_vary():
+    """
+    🔴 ค่าความไม่แน่นอนที่เท่ากันทุกตัว ทำให้ active learning พังเงียบ ๆ
+
+    กลยุทธ์ uncertainty และ ucb เรียงโมเลกุลด้วยค่านี้ ถ้ามันคงที่
+    การเรียงจะกลายเป็นการสุ่ม แต่ผลลัพธ์ยังออกมาเป็นตัวเลขสวยงามตามปกติ
+    ไม่มีอะไรฟ้องว่ากลยุทธ์ที่กำลังวัดอยู่ไม่ได้ทำงานจริง
+    """
+    import numpy as np
+
+    from src.surrogate import build_surrogate
+
+    X, y = _toy()
+    model = build_surrogate(_cfg("XGBRegressor",
+                                 {"n_estimators": 60, "random_state": 42}))
+    model.fit(X, y)
+    _, std = model.predict_with_uncertainty(X)
+
+    assert std.std() > 1e-6, "ค่าความไม่แน่นอนคงที่ — active learning จะกลายเป็นการสุ่ม"
+
+
+def test_an_unknown_algorithm_is_refused():
+    """ชื่อโมเดลที่พิมพ์ผิดใน config ต้องล้มทันที ไม่ใช่เงียบแล้วใช้ค่าเริ่มต้น"""
+    from src.errors import SetupError
+    from src.surrogate import build_surrogate
+
+    with pytest.raises(SetupError) as exc:
+        build_surrogate(_cfg("XGBoost", {}))        # ชื่อจริงคือ XGBRegressor
+    assert "XGBRegressor" in str(exc.value)
+
+
+def test_cascade_and_surrogate_build_the_same_model():
+    """
+    🔴 สองที่นี้ต้องสร้างโมเดลจากทางเดียวกัน
+
+    cascade จำลองว่า active learning จะได้ผลแค่ไหน ถ้ามันเทรนคนละโมเดล
+    กับที่ใช้จริง สิ่งที่วัดได้จะไม่ใช่สิ่งที่จะเกิดขึ้นจริง
+    เดิมทั้งสองไฟล์เขียน RandomForestRegressor แยกกันคนละที่
+    """
+    import inspect
+
+    from src import cascade
+
+    src = inspect.getsource(cascade)
+    assert "build_surrogate" in src, "cascade ไม่ได้ใช้ตัวสร้างโมเดลร่วม"
+    assert "RandomForestRegressor" not in src, "cascade ยังสร้างโมเดลเอง"
+
+
+def test_the_model_we_run_is_the_model_we_benchmarked():
+    """
+    🔴 ไฮเปอร์พารามิเตอร์ใน config ต้องตรงกับที่ใช้ตอนเทียบโมเดล
+
+    ml-benchmark เป็นหลักฐานทั้งหมดที่ใช้ตอบว่า "ทำไมเลือก XGBoost"
+    ถ้าตัวที่รันจริงในไปป์ไลน์ตั้งค่าคนละชุดกับตัวที่เอาไปเทียบ
+    หลักฐานนั้นไม่ได้พูดถึงโมเดลที่เราใช้จริงเลย
+
+    และจะไม่มีอะไรฟ้อง เพราะทั้งสองฝั่งยังทำงานได้ปกติทุกอย่าง
+    """
+    from src.db import load_config
+    from src.ml_benchmark import FACTORIES
+
+    config = load_config("config/config.yaml")
+    scfg = config["surrogate"]
+    if scfg["algo"] != "XGBRegressor":
+        pytest.skip("config ยังไม่ได้ใช้ XGBoost")
+
+    benchmarked = FACTORIES["xgboost"](int(config["select"]["random_seed"]))
+    ref = benchmarked.get_params()
+
+    for key, value in dict(scfg["hyperparams"]).items():
+        assert key in ref, "ไม่มีพารามิเตอร์ {} ในตัวที่เอาไปเทียบ".format(key)
+        assert ref[key] == value, (
+            "{}: config ตั้ง {!r} แต่ตอนเทียบใช้ {!r}".format(key, value, ref[key]))

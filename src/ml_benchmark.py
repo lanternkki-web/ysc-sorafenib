@@ -424,6 +424,44 @@ class BenchmarkReport:
                                      self.bootstrap_rounds, self.seed)))
         return out
 
+    def runner_up_detail(self) -> tuple[str, str, dict[str, Interval]] | None:
+        """
+        เทียบตัวที่ดีที่สุดกับ "คู่ที่สูสีที่สุด" ครบทุกตัววัด
+
+        🔴 Spearman ตัวเดียวตอบไม่ได้ว่าดีกว่าหรือไม่
+        ------------------------------------------------------------------
+        เคสจริง 2 ธ.ค. 2569: XGBoost นำ LightGBM ทุกตัวเลขดิบ และ top-50
+        ต่างกันถึง 14 จุด ถ้ารายงานแค่ Spearman แล้วสรุปว่า "ไม่ต่าง"
+        จะมีคนแย้งทันทีว่า top-50 ต่างกันชัดขนาดนั้นทำไมถึงบอกว่าเท่ากัน
+
+        คำตอบที่ถูกต้องคือทดสอบ top-50 แบบจับคู่ด้วย ไม่ใช่เลี่ยงคำถาม
+        ทำเฉพาะคู่ที่สูสีที่สุด เพราะคู่ที่ห่างกันชัดแล้วไม่มีอะไรต้องสงสัย
+        """
+        usable = [r for r in (self.results or []) if r.oof is not None]
+        if len(usable) < 2 or self.y_true is None:
+            return None
+
+        order = sorted(usable, key=lambda r: r.metrics["spearman"].value,
+                       reverse=True)
+        best, second = order[0], order[1]
+
+        # ตัววัดที่ยิ่งน้อยยิ่งดี ใส่ลบไว้ให้ "บวก = ตัวที่ดีที่สุดดีกว่า" เสมอ
+        stats: dict[str, Any] = {
+            "spearman": _spearman,
+            "rmse": lambda y, p: -_rmse(y, p),
+            "mae": lambda y, p: -_mae(y, p),
+        }
+        for k in (self.k_values or []):
+            stats["top-{}".format(k)] = (
+                lambda y, p, _k=k: top_k_overlap(y, p, _k))
+
+        out = {
+            name: paired_delta(self.y_true, best.oof, second.oof,
+                               self.bootstrap_rounds, self.seed, statistic=fn)
+            for name, fn in stats.items()
+        }
+        return best.name, second.name, out
+
     def summary(self) -> str:
         L = ["เทียบโมเดลเรียนรู้ของเครื่อง — ข้อมูลและการแบ่งชุดเดียวกันทุกโมเดล", ""]
         L += ["  {:<30}{}".format("receptor", self.receptor),
@@ -474,6 +512,27 @@ class BenchmarkReport:
             if not_beaten:
                 L += ["  🔴 ยังไม่ต่างอย่างมีนัยสำคัญจาก: {}".format(", ".join(not_beaten)),
                       "     ต้องรายงานว่าอยู่ในช่วง noise ห้ามสรุปว่าดีกว่าเพราะเลขสวยกว่า"]
+
+        detail = self.runner_up_detail()
+        if detail is not None:
+            best, other, metrics = detail
+            L += ["", "-" * 86, "",
+                  "  {} เทียบ {} ครบทุกตัววัด — คู่ที่สูสีที่สุด".format(best, other),
+                  "  บวก = {} ดีกว่า".format(best), ""]
+            L.append("  {:<22}{:>28}{:>14}".format("ตัววัด", "ผลต่าง [95% CI]", "สรุป"))
+            L.append("")
+            decided = []
+            for name, d in metrics.items():
+                sure = not (d.lo <= 0 <= d.hi)
+                if sure:
+                    decided.append(name)
+                L.append("  {:<22}{:>28}{:>14}".format(
+                    name, d.fmt(), "ต่างกัน" if sure else "ไม่ต่าง"))
+            if not decided:
+                L += ["",
+                      "  🔴 ไม่มีตัววัดใดที่ {} ต่างจาก {} อย่างมีนัยสำคัญ".format(best, other),
+                      "     ในเล่มต้องเขียนว่าสองตัวนี้ให้ผลไม่ต่างกัน",
+                      "     ห้ามเขียนว่า {} ดีกว่า {}".format(best, other)]
 
         for name, why in (self.skipped or {}).items():
             L.append("  ข้าม {}: {}".format(name, why))
@@ -560,6 +619,16 @@ def run_benchmark(
 # CLI
 # ===========================================================================
 
+def _runner_up_json(rep: "BenchmarkReport") -> dict[str, Any] | None:
+    """ผลเทียบคู่ที่สูสีที่สุดครบทุกตัววัด สำหรับเก็บลงไฟล์ผล"""
+    detail = rep.runner_up_detail()
+    if detail is None:
+        return None
+    best, other, metrics = detail
+    return {"best": best, "other": other,
+            "metrics": {name: asdict(d) for name, d in metrics.items()}}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     from .db import Database, load_config
 
@@ -595,6 +664,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "library_versions": rep.versions,
         "paired_spearman_delta": [
             {"best": b, "other": o, **asdict(d)} for b, o, d in rep.paired_table()],
+        "runner_up_detail": _runner_up_json(rep),
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print("\nเขียนผลแล้ว -> {}".format(out))
     return 0
