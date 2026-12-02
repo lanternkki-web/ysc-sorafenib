@@ -607,6 +607,69 @@ def format_summary(
     return "\n".join(lines)
 
 
+#: ยีนใน ChEMBL ของแต่ละเป้าหมาย ใช้หาไฟล์ตาราง IC50
+TARGET_GENES = {
+    "CRAF": "RAF1",
+    "VEGFR2": "KDR",
+    "BRAF": "BRAF",
+}
+
+TARGET_LABELS = {"CRAF": "C-RAF ", "VEGFR2": "VEGFR2", "BRAF": "B-RAF "}
+
+#: 🔴 ค่าเริ่มต้นต้องไม่รวม B-RAF
+#:
+#: ชุดสารอ้างอิงของ C-RAF และ VEGFR2 ถูก dock ไปแล้ว 394 CPU-hours
+#: ถ้าค่าเริ่มต้นเปลี่ยนไปรวม B-RAF ด้วย การรัน reference-set ซ้ำจะเขียนทับ
+#: ไฟล์เดิม แล้วไม่มีใครรู้ว่าของเดิมเปลี่ยนไปหรือไม่
+#:
+#: B-RAF เป็นตัวชี้วัดเสริมตามข้อเสนอ 6.3 ข้อ 6 และ 8 ไม่ได้อยู่ในเกณฑ์
+#: คัดเลือก จึงแยกรันต่างหากด้วย --targets BRAF
+DEFAULT_TARGETS = ("CRAF", "VEGFR2")
+
+
+def resolve_targets(targets: Sequence[str] | None) -> list[str]:
+    """ตรวจชื่อเป้าหมาย คืนรายการตามลำดับที่ให้มา"""
+    if not targets:
+        return list(DEFAULT_TARGETS)
+    out = []
+    for t in targets:
+        key = str(t).upper()
+        if key not in TARGET_GENES:
+            raise ReferenceSetError(
+                "ไม่รู้จักเป้าหมาย {!r}\n  ที่ใช้ได้: {}"
+                .format(t, ", ".join(sorted(TARGET_GENES))))
+        if key not in out:
+            out.append(key)
+    return out
+
+
+def per_target_suffix(structure_set: int) -> str:
+    """
+    ส่วนต่อท้ายของไฟล์ที่แยกตามเป้าหมายอยู่แล้ว
+
+    ไฟล์พวกนี้มีชื่อเป้าหมายอยู่ในชื่อไฟล์แล้ว จึงไม่ต้องเติมชื่อเป้าหมายซ้ำ
+    ไม่งั้นจะได้ชื่ออย่าง reference_braf_braf.csv ซึ่งอ่านแล้วสับสน
+    ว่าเป็นไฟล์ของอะไรกันแน่ ต้องเติมเฉพาะเลขชุดโครงสร้าง
+    """
+    return "" if int(structure_set) == 1 else "_set{}".format(int(structure_set))
+
+
+def output_suffix(structure_set: int, targets: Sequence[str]) -> str:
+    """
+    ส่วนต่อท้ายชื่อไฟล์ผล
+
+    🔴 รันเฉพาะบางเป้าหมายต้องไม่เขียนทับไฟล์ของค่าเริ่มต้น
+    ถ้าเขียนชื่อเดียวกัน reference_ligands.csv ที่ใช้อยู่จะหาย
+    แล้ว load-reference รอบถัดไปจะไม่เห็นสารอ้างอิงของ C-RAF เลย
+    """
+    parts = []
+    if int(structure_set) != 1:
+        parts.append("set{}".format(int(structure_set)))
+    if list(targets) != list(DEFAULT_TARGETS):
+        parts.extend(sorted(str(t).lower() for t in targets))
+    return ("_" + "_".join(parts)) if parts else ""
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m src.cli reference-set",
@@ -639,6 +702,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                          "2 = ชุดตรวจความสม่ำเสมอ CRR)")
     ap.add_argument("--craf-receptor", default=None)
     ap.add_argument("--vegfr2-receptor", default=None)
+    ap.add_argument("--braf", default=None,
+                    help="ตาราง IC50 ของ B-RAF (ไม่ระบุ = หา BRAF_ic50.csv ให้เอง)")
+    ap.add_argument("--braf-receptor", default=None)
+    ap.add_argument("--targets", nargs="*", default=None,
+                    help="เป้าหมายที่จะเตรียม (ไม่ระบุ = CRAF VEGFR2) "
+                         "B-RAF เป็นตัวชี้วัดเสริม ให้รันแยกด้วย --targets BRAF")
     args = ap.parse_args(list(argv) if argv is not None else None)
 
     cfg = load_config(args.config)
@@ -690,12 +759,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     not_ready: list[tuple[str, str]] = []
 
     try:
-        craf_rec = default_receptor("CRAF", args.craf_receptor)
-        vegfr2_rec = default_receptor("VEGFR2", args.vegfr2_receptor)
+        targets = resolve_targets(args.targets)
+        explicit_receptor = {"CRAF": args.craf_receptor,
+                             "VEGFR2": args.vegfr2_receptor,
+                             "BRAF": args.braf_receptor}
+        explicit_table = {"CRAF": args.craf, "VEGFR2": args.vegfr2,
+                          "BRAF": args.braf}
+        chosen = {t: default_receptor(t, explicit_receptor[t]) for t in targets}
 
-        if craf_rec is None and vegfr2_rec is None:
+        if all(v is None for v in chosen.values()):
             raise ReferenceSetError(
-                "ไม่พบ receptor ของชุดที่ {} เลยใน config".format(which_set))
+                "ไม่พบ receptor ของชุดที่ {} เลยใน config สำหรับ {}"
+                .format(which_set, ", ".join(targets)))
 
         # 🔴 ชุดที่ 2 ต้องใช้ "สารอ้างอิงชุดเดียวกับชุดที่ 1" เป๊ะ
         #
@@ -706,12 +781,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         # ที่นี่ปลอดภัยโดยอัตโนมัติ เพราะการเลือกใช้ seed และวิธีเดียวกัน
         # กับชุดที่ 1 ทุกประการ ต่างกันแค่ชื่อ receptor ที่เขียนลง worklist
 
-        craf_choice = find_target_table("RAF1", args.craf)
-        vegfr2_choice = find_target_table("KDR", args.vegfr2)
-
         # เป้าหมายที่ชุดนี้มี receptor ให้ใช้จริงเท่านั้น
-        wanted = [("C-RAF ", "CRAF", "RAF1", craf_rec, args.craf),
-                  ("VEGFR2", "VEGFR2", "KDR", vegfr2_rec, args.vegfr2)]
+        wanted = [(TARGET_LABELS[t], t, TARGET_GENES[t], chosen[t],
+                   explicit_table[t]) for t in targets]
         skipped = [lbl.strip() for lbl, _t, _g, rec, _p in wanted if rec is None]
 
         print("ชุดโครงสร้างที่ {}".format(which_set))
@@ -754,7 +826,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     wl_dir = Path(args.worklist_dir)
     # ชุดที่ 1 ใช้ชื่อไฟล์เดิมเพื่อไม่ให้ของที่ทำไว้แล้วพัง
     # ชุดอื่นเติมท้ายชื่อ เพื่อไม่ให้เขียนทับกัน
-    suffix = "" if which_set == 1 else "_set{}".format(which_set)
+    suffix = output_suffix(which_set, targets)
 
     # ลิแกนด์ที่ต้องเตรียม pdbqt = ทุกชุดรวมกันแบบไม่ซ้ำ
     by_id: dict[str, dict[str, Any]] = {}
@@ -769,13 +841,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     for ref in refs:
         wl = write_worklist(
             ref.compounds,
-            wl_dir / "reference_{}{}.csv".format(ref.target.lower(), suffix),
+            wl_dir / "reference_{}{}.csv".format(ref.target.lower(),
+                                                 per_target_suffix(which_set)),
             args.pdbqt_dir, seed)
         written.append((str(wl), ref.n))
         if ref.funnel is not None:
             ref.funnel.write_csv(
                 out_dir / "funnel_reference_{}{}.csv".format(
-                    ref.target.lower(), suffix))
+                    ref.target.lower(), per_target_suffix(which_set)))
 
     shared = (shared_compounds(refs[0].compounds, refs[1].compounds)
               if len(refs) == 2 else [])

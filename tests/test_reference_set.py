@@ -817,3 +817,61 @@ def test_set2_skips_the_target_without_a_usable_receptor(tmp_path, capsys):
     text = capsys.readouterr().out
     assert "ข้าม craf_9o0v" in text
     assert not (wl / "reference_craf_set2.csv").exists()
+
+
+# ===========================================================================
+# B-RAF — เป้าหมายที่สามที่ข้อเสนอกำหนดเป็นตัวชี้วัดเสริม
+# ===========================================================================
+
+def test_braf_is_a_known_target():
+    """
+    ข้อเสนอ 6.2 ข้อ 10 กำหนดให้ dock ชุดสารอ้างอิงของ B-RAF ด้วย
+    เพื่อใช้เปอร์เซ็นไทล์ B-RAF เป็นตัวชี้วัดเสริม (6.3 ข้อ 6 และ 8)
+    """
+    from src.reference_set import TARGET_GENES
+
+    assert TARGET_GENES["BRAF"] == "BRAF"
+    assert set(TARGET_GENES) >= {"CRAF", "VEGFR2", "BRAF"}
+
+
+def test_default_targets_do_not_include_braf():
+    """
+    🔴 ค่าเริ่มต้นต้องไม่เปลี่ยน
+
+    ชุดสารอ้างอิงของ C-RAF และ VEGFR2 ถูก dock ไปแล้ว 394 CPU-hours
+    ถ้าค่าเริ่มต้นเปลี่ยนไปรวม B-RAF ด้วย การรัน reference-set ซ้ำ
+    จะเขียนทับไฟล์เดิม แล้วไม่มีใครรู้ว่าของเดิมเปลี่ยนไปหรือไม่
+    """
+    from src.reference_set import DEFAULT_TARGETS
+
+    assert list(DEFAULT_TARGETS) == ["CRAF", "VEGFR2"]
+
+
+def test_target_filter_changes_the_output_names():
+    """
+    🔴 รันเฉพาะ B-RAF ต้องไม่เขียนทับไฟล์ของสองเป้าหมายเดิม
+
+    ถ้าเขียนชื่อเดียวกัน ไฟล์ reference_ligands.csv ที่ใช้อยู่จะหาย
+    แล้ว load-reference รอบถัดไปจะไม่เห็นสารอ้างอิงของ C-RAF เลย
+    """
+    from src.reference_set import output_suffix
+
+    assert output_suffix(1, ["CRAF", "VEGFR2"]) == ""
+    assert output_suffix(2, ["CRAF", "VEGFR2"]) == "_set2"
+    assert output_suffix(1, ["BRAF"]) == "_braf"
+    assert output_suffix(1, ["BRAF", "CRAF"]) == "_braf_craf"
+
+
+def test_an_unknown_target_is_refused():
+    from src.reference_set import ReferenceSetError, resolve_targets
+
+    with pytest.raises(ReferenceSetError) as exc:
+        resolve_targets(["EGFR"])
+    assert "BRAF" in str(exc.value)
+
+
+def test_resolve_targets_keeps_the_order_given():
+    from src.reference_set import resolve_targets
+
+    assert resolve_targets(["BRAF"]) == ["BRAF"]
+    assert resolve_targets(None) == ["CRAF", "VEGFR2"]
