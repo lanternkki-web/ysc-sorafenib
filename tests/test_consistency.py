@@ -287,3 +287,43 @@ def test_the_report_separates_fair_comparisons_from_blind_ones():
 
     assert "เทียบเฉพาะวิธีที่ใช้คะแนน VEGFR2 จริง (2 คู่)" in text
     assert "ชนะ 1 · เสมอ 1 · แพ้ 0" in text
+
+
+# ===========================================================================
+# 5. ผลที่ตัดสินด้วยเส้นแบ่งพอดี ต้องเตือน
+# ===========================================================================
+
+def test_a_bound_sitting_on_zero_is_flagged():
+    """
+    🔴 ดัชนี Kuncheva เป็นค่าไม่ต่อเนื่อง ขอบล่างจึงตกที่ศูนย์พอดีบ่อยมาก
+
+    เคสจริง 2 ธ.ค. 2569: 5 จาก 9 คู่ที่เทียบกันได้ มีขอบล่างอยู่ที่
+    +0.0000 พอดี ผลคือการรันด้วย 200 รอบได้ "ชนะ 5" ส่วน 1,000 รอบ
+    ได้ "ชนะ 4" ทั้งที่ข้อมูลชุดเดียวกัน ต่างกันแค่จำนวนรอบ
+
+    การเขียนในเล่มว่า "ชนะอย่างมีนัยสำคัญ 4 คู่" จึงเปราะมาก
+    ถ้ามีคนรันซ้ำแล้วได้ 5 จะดูเหมือนเราทำข้อมูลไม่ซ้ำ
+
+    สิ่งที่มั่นคงกว่าคือ ค่ากลางเป็นบวกทั้งเก้าคู่ และไม่แพ้สักคู่
+    """
+    from src.consistency import ConsistencyReport, Delta
+
+    rep = ConsistencyReport(k_values=[10], n_pool=1000)
+    rep.deltas = [
+        Delta(k=10, other="random", value=0.201, lo=0.00004, hi=0.401),
+        # คู่นี้ตอนนี้ขึ้นว่า "ไม่ต่าง" แต่ขอบชิดศูนย์เท่ากัน จึงพลิกได้เหมือนกัน
+        Delta(k=10, other="constraint_only", value=0.15, lo=-0.00002, hi=0.30),
+        Delta(k=10, other="rspi_only", value=0.151, lo=0.0503, hi=0.302),
+    ]
+    text = rep.summary()
+
+    assert "ติดขอบ" in text, "ไม่ได้เตือนเรื่องผลที่ตัดสินด้วยเส้นแบ่งพอดี"
+    assert "2 คู่" in text, "ต้องนับทั้งฝั่งที่ชนะและฝั่งที่เสมอ"
+
+
+def test_no_warning_when_nothing_sits_on_the_boundary():
+    from src.consistency import ConsistencyReport, Delta
+
+    rep = ConsistencyReport(k_values=[10], n_pool=1000)
+    rep.deltas = [Delta(k=10, other="random", value=0.2, lo=0.09, hi=0.31)]
+    assert "ติดขอบ" not in rep.summary()
