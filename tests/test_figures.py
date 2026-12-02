@@ -632,3 +632,38 @@ def test_svg_output_is_byte_identical_across_separate_runs(tmp_path):
         outs.append(target.read_bytes())
 
     assert outs[0] == outs[1], "รันสองครั้งได้ .svg ไม่เหมือนกัน"
+
+
+def test_figures_use_a_font_that_ships_with_matplotlib(tmp_path):
+    """
+    🔴 ฟอนต์ต้องมาจาก matplotlib เท่านั้น ห้ามใช้ฟอนต์ของเครื่อง
+
+    เคสจริง 2 ธ.ค. 2569: เครื่องที่สร้างรูปสองเครื่องตั้งฟอนต์ไว้ไม่เหมือนกัน
+    เครื่องหนึ่งมี Inter ติดตั้งไว้ อีกเครื่องไม่มีจึงตกไปใช้ DejaVu Sans
+
+        /etc/matplotlib/matplotlibrc:  font.family: Inter, sans-serif, ...
+
+    ผลที่หนักกว่าเรื่อง conflict คือรูปบนโปสเตอร์จะเป็นคนละแบบอักษรกัน
+    ขึ้นกับว่าใครเป็นคนรันคำสั่ง ซึ่งไม่มีใครตั้งใจและไม่มีอะไรฟ้อง
+
+    และเพราะ svg.fonttype เป็น path ตัวอักษรถูกแปลงเป็นเส้นเวกเตอร์
+    จากไฟล์ฟอนต์จริง ไฟล์ .svg สองเครื่องจึงต่างกันเสมอ แก้ไม่หาย
+
+    DejaVu Sans มากับ matplotlib ทุกเครื่อง จึงเป็นตัวเดียวที่การันตีได้
+    """
+    from pathlib import Path
+
+    import matplotlib
+
+    from src import figures
+
+    figures.setup_style()
+    mpl_data = Path(matplotlib.get_data_path()).resolve()
+
+    used = [Path(str(f)).resolve() for f in figures._font_fallback_files()]
+    assert used, "ต้องได้ไฟล์ฟอนต์อย่างน้อยหนึ่งไฟล์"
+
+    outside = [p for p in used if mpl_data not in p.parents]
+    assert not outside, (
+        "ใช้ฟอนต์ของเครื่องซึ่งอีกเครื่องอาจไม่มี: {}".format(
+            [p.name for p in outside]))
