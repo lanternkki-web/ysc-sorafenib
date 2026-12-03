@@ -624,3 +624,59 @@ def test_merge_is_allowed_when_config_history_matches(tmp_path, base_config):
     assert report.config_mismatch == [], report.config_mismatch
     assert report.is_consistent, "ต้องรวมได้"
     assert report.written_to, "ต้องเขียนไฟล์ผลลัพธ์จริง"
+
+
+# ===========================================================================
+# 🔴 ข้อความช่วยเหลือต้องไม่แนะนำคำสั่งที่ทำลายข้อมูล
+# ===========================================================================
+
+def test_the_hint_never_suggests_renaming_onto_an_existing_file(tmp_path):
+    """
+    🔴 เคสจริง 3 ธ.ค. 2569 — เกือบทับฐานข้อมูลที่ใช้งานอยู่
+
+    ผู้ใช้พิมพ์ path ที่มีช่องว่างโดยไม่ครอบเครื่องหมายคำพูด
+        --inputs db/ysc.sqlite db/ysc (2).sqlite
+
+    เชลล์ตัดเป็น db/ysc ซึ่งไม่มีอยู่ ข้อความช่วยเหลือจึงหาไฟล์ชื่อคล้ายกัน
+    แล้วแนะนำว่า
+
+        ren "...\\db\\ysc-ก่อนรวม-สำรอง.sqlite" ysc.sqlite
+
+    ไฟล์นั้นคือ **ไฟล์สำรองเก่าของผู้ใช้เอง** ไม่ใช่ไฟล์ของเพื่อน
+    ถ้าคำสั่งสำเร็จ ฐานข้อมูลที่มีผล docking 394 CPU-hours จะถูกทับด้วย
+    ของเก่า โชคดีที่ Windows ปฏิเสธเพราะมีไฟล์ชื่อนั้นอยู่แล้ว
+
+    ความผิดพลาดคือโค้ดหยิบไฟล์แรกที่ชื่อคล้ายกันมาแนะนำ โดยไม่มีเหตุผลเลย
+    ว่าทำไมถึงเป็นไฟล์นั้น และไม่ได้ดูว่าปลายทางมีไฟล์อยู่แล้วหรือไม่
+    """
+    from src.merge_db import missing_input_message
+
+    folder = tmp_path / "db"
+    folder.mkdir()
+    (folder / "ysc.sqlite").write_bytes(b"live")
+    (folder / "ysc-ก่อนรวม-สำรอง.sqlite").write_bytes(b"old-backup")
+
+    msg = missing_input_message(folder / "ysc")
+
+    assert "ren " not in msg, "ยังแนะนำคำสั่งเปลี่ยนชื่อที่อาจทับไฟล์"
+    assert "ysc-ก่อนรวม-สำรอง.sqlite" in msg, "ควรยังบอกว่ามีไฟล์อะไรอยู่"
+
+
+def test_the_hint_lists_candidates_without_choosing_one(tmp_path):
+    """
+    บอกว่ามีไฟล์อะไรอยู่ได้ แต่ห้ามเดาแทนผู้ใช้ว่าอันไหนคืออันที่ต้องการ
+
+    โปรแกรมไม่มีทางรู้ว่าไฟล์ไหนคือของเพื่อน การเดาแล้วใส่มาในคำสั่ง
+    ที่คัดลอกไปวางได้เลย ทำให้ผู้ใช้เชื่อว่าโปรแกรมรู้ ทั้งที่ไม่รู้
+    """
+    from src.merge_db import missing_input_message
+
+    folder = tmp_path / "db"
+    folder.mkdir()
+    (folder / "ysc.sqlite").write_bytes(b"a")
+    (folder / "ysc-สำรอง.sqlite").write_bytes(b"b")
+
+    msg = missing_input_message(folder / "ysc")
+
+    assert "เครื่องหมายคำพูด" in msg, "ต้องยังสอนเรื่องช่องว่างในชื่อไฟล์"
+    assert msg.count("--inputs") <= 1
