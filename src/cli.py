@@ -59,6 +59,8 @@ STEPS: list[tuple[str, str, str]] = [
     ("scaffold-baseline", "src.scaffold_baseline",
      "ตอนที่ 9 — วัดว่าการคุมโครงสร้างแกนมีผลจริงแค่ไหน"),
     ("sync",       "src.sync",      "ดึงโค้ดใหม่จาก GitHub โดยไม่ติดไฟล์ผลที่เพิ่งรัน"),
+    ("braf", "src.braf",
+     "ตัวชี้วัดเสริม — แนวโน้มการจับ B-RAF (ไม่อยู่ในเกณฑ์คัดเลือก)"),
     ("consistency", "src.consistency",
      "สมมติฐาน 3.2 — ความคงเส้นคงวาของอันดับข้ามโครงสร้างโปรตีน"),
     ("ml-benchmark", "src.ml_benchmark",
@@ -327,6 +329,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
     if command == "sync":
         from .sync import main as m
         return m(list(rest))
+
+    if command == "braf":
+        from .braf import main as m
+        return m(rest)
 
     if command == "consistency":
         from .consistency import main as m
