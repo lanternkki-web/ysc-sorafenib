@@ -1,4 +1,3 @@
-#การจัดอันดับอนุพันธ์ซอราเฟนิบแบบหลายวัตถุประสงค์
 
 Design and Development of a Multi-Objective Ranking Method for Sorafenib
 Derivatives against C-RAF and VEGFR2 through Scaffold-Based Molecular Generation
@@ -28,7 +27,7 @@ Derivatives against C-RAF and VEGFR2 through Scaffold-Based Molecular Generation
 | 12 | `figures` — 9 รูปสำหรับโปสเตอร์ | ✅ | ⬜ ยังไม่ได้รัน |
 | 13 | `dashboard` — หน้าเว็บสำรวจผล | ✅ | ⬜ ยังไม่ได้รัน |
 
-ลำดับที่เหลือ — รันบนเครื่องเดียวก็ได้ ไม่ต้องแบ่งสองเครื่อง
+ลำดับที่เหลือ รันบนเครื่องเดียวก็ได้ ไม่ต้องแบ่งสองเครื่อง
 
 ```
 python -m src.cli validation-set
@@ -59,12 +58,14 @@ python -m src.cli dashboard
 
 ---
 
-## 🔴 เปิดเครื่องมาแล้วเริ่มยังไง — อ่านก่อน
+## 🔴 เปิดเครื่องมาแล้วเริ่มยังไง
 
 **ทุกคำสั่งในเอกสารนี้ต้องรันจากโฟลเดอร์ที่ `git clone` ลงมา** ไม่ใช่โฟลเดอร์แม่
 
 ```
 cd C:\YSC-sorafenib\ysc-pipeline
+
+cd C:\YSC-sorafenib\ysc-pipeline && conda activate ysc
 ```
 
 โฟลเดอร์ที่ถูกคือโฟลเดอร์ที่มี `src\` กับ `config\` อยู่ข้างใน
