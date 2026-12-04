@@ -300,3 +300,62 @@ def test_heartbeat_callback_fires_during_run(tmp_path):
              on_sample=lambda w, c: beats.append(w))
     assert len(beats) >= 3
     assert beats == sorted(beats)
+
+
+# ===========================================================================
+# 🔴 เครื่องหลับกลางคัน ไม่ใช่ความผิดของโมเลกุล
+# ===========================================================================
+
+def test_a_timeout_far_beyond_the_limit_is_reported_as_suspension():
+    """
+    🔴 เคสจริง 4 ธ.ค. 2569 จากล็อกของผู้ใช้
+
+        งาน 12335 ล้มเหลว: vina ใช้เวลาเกินกำหนด (62344 วินาที)
+        งาน 12335 ล้มเหลว: vina ใช้เวลาเกินกำหนด (12146 วินาที)
+        งาน 12335 -8.79 kcal/mol  (393.7 วินาที CPU)
+
+    เพดานเวลาตั้งไว้ 900 วินาที แต่รายงานว่าใช้ไป 62,344 วินาที (17 ชั่วโมง)
+    เป็นไปไม่ได้ที่ vina จะรันเกินเพดานไป 69 เท่า
+
+    สาเหตุคือโน้ตบุ๊กหลับ (sleep) ระหว่างรัน เวลาที่นับเป็นเวลานาฬิกา
+    จึงรวมเวลาที่เครื่องหลับเข้าไปด้วย พองานถูกปลุกขึ้นมาก็ถูกฆ่าทิ้งทันที
+    ทั้งที่ CPU แทบไม่ได้ทำงานเลย
+
+    หลักฐานคือครั้งที่สามงานเดียวกันเสร็จใน 393.7 วินาที CPU สบาย ๆ
+
+    อันตรายคือระบบนับเป็นการลองหนึ่งครั้ง ถ้าเครื่องหลับสามคืนติดกัน
+    งานที่ไม่มีปัญหาอะไรเลยจะถูกตีตราว่าล้มเหลวถาวร
+    """
+    from src.dock import MachineSuspended, describe_timeout
+
+    with pytest.raises(MachineSuspended):
+        describe_timeout(wall_seconds=62344.0, timeout=900.0)
+
+
+def test_a_genuine_timeout_is_still_a_normal_failure():
+    """
+    งานที่ชนเพดานจริง ๆ ต้องนับเป็นความล้มเหลวเหมือนเดิม
+
+    ถ้าเหมารวมว่าเครื่องหลับหมด โมเลกุลที่หนักจริงจะวนลองไม่จบ
+    """
+    from src.dock import MachineSuspended, VinaError, describe_timeout
+
+    with pytest.raises(VinaError) as exc:
+        describe_timeout(wall_seconds=905.0, timeout=900.0)
+    assert not isinstance(exc.value, MachineSuspended)
+
+
+def test_the_boundary_is_generous_to_slow_machines():
+    """
+    เครื่องช้าอาจเกินเพดานไปบ้าง ต้องไม่เหมาว่าหลับ
+    ใช้เกณฑ์ที่ห่างจากเพดานมากพอจนอธิบายด้วยความช้าไม่ได้
+    """
+    from src.dock import MachineSuspended, describe_timeout
+
+    with pytest.raises(MachineSuspended):
+        describe_timeout(wall_seconds=12145.0, timeout=900.0)
+
+    from src.dock import VinaError
+    with pytest.raises(VinaError) as exc:
+        describe_timeout(wall_seconds=1700.0, timeout=900.0)
+    assert not isinstance(exc.value, MachineSuspended)
