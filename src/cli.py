@@ -59,6 +59,8 @@ STEPS: list[tuple[str, str, str]] = [
     ("scaffold-baseline", "src.scaffold_baseline",
      "ตอนที่ 9 — วัดว่าการคุมโครงสร้างแกนมีผลจริงแค่ไหน"),
     ("sync",       "src.sync",      "ดึงโค้ดใหม่จาก GitHub โดยไม่ติดไฟล์ผลที่เพิ่งรัน"),
+    ("seed-variance", "src.seed_variance",
+     "ตรวจความสม่ำเสมอของผลเมื่อเปลี่ยน random seed ของ docking"),
     ("save-results", "src.save_results",
      "บันทึกผลการทดลองขึ้น GitHub"),
     ("peek-db", "src.peek_db",
@@ -333,6 +335,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
     if command == "sync":
         from .sync import main as m
         return m(list(rest))
+
+    if command == "seed-variance":
+        from .seed_variance import main as m
+        return m(rest)
 
     if command == "save-results":
         from .save_results import main as m

@@ -131,3 +131,43 @@ def test_cli_knows_the_step():
     from src.cli import STEPS
 
     assert any(name == "save-results" for name, _m, _d in STEPS)
+
+
+# ===========================================================================
+# 🔴 กันไม่ให้ทับผลที่คนอื่นส่งขึ้นไปแล้ว
+# ===========================================================================
+
+def test_fewer_scores_than_github_is_refused():
+    """
+    🔴 เคสจริง 5 ธ.ค. 2569 — เกือบทับผล docking 373 งานของอีกเครื่อง
+
+    ฐานข้อมูลในเครื่องหนึ่งมีคะแนน B-RAF 437 งาน ส่วนบน GitHub มี 810
+    เพราะอีกเครื่องรันต่อแล้วส่งขึ้นไปก่อน ถ้าเครื่องแรกคอมมิตทับไป
+    ผลที่คำนวณไปแล้วราว 12 CPU-hours จะหายโดยไม่มีอะไรฟ้องเลย
+    เพราะ git มองว่าไฟล์ .sqlite เป็นก้อนไบนารีก้อนเดียว
+
+    จำนวนคะแนนมีแต่เพิ่มขึ้น ไม่มีวันลดลงเอง การที่น้อยลงแปลว่ากำลัง
+    จะทับของใหม่ด้วยของเก่าเสมอ
+    """
+    from src.save_results import shrinking_receptors
+
+    shrink = shrinking_receptors(
+        local={"braf_1uwh": 437, "craf_model": 4012},
+        remote={"braf_1uwh": 810, "craf_model": 4012})
+
+    assert shrink == [("braf_1uwh", 437, 810)]
+
+
+def test_more_or_equal_scores_is_fine():
+    from src.save_results import shrinking_receptors
+
+    assert shrinking_receptors(
+        local={"braf_1uwh": 825, "craf_model": 4012},
+        remote={"braf_1uwh": 810, "craf_model": 4012}) == []
+
+
+def test_a_receptor_only_this_machine_has_is_fine():
+    """receptor ใหม่ที่ยังไม่เคยส่งขึ้นไป ไม่ใช่การทับของเก่า"""
+    from src.save_results import shrinking_receptors
+
+    assert shrinking_receptors(local={"new_one": 5}, remote={}) == []

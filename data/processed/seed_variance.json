@@ -1,0 +1,40 @@
+{
+  "seeds": [
+    42,
+    43,
+    44,
+    45,
+    46
+  ],
+  "k": 20,
+  "n_molecules": 98,
+  "receptors": [
+    {
+      "receptor": "craf_model",
+      "n_molecules": 98,
+      "n_complete": 0,
+      "mean_sd": NaN,
+      "max_range": NaN,
+      "worst_molecule": -1,
+      "stability": {}
+    },
+    {
+      "receptor": "vegfr2_4asd",
+      "n_molecules": 98,
+      "n_complete": 0,
+      "mean_sd": NaN,
+      "max_range": NaN,
+      "worst_molecule": -1,
+      "stability": {}
+    },
+    {
+      "receptor": "braf_1uwh",
+      "n_molecules": 22,
+      "n_complete": 0,
+      "mean_sd": NaN,
+      "max_range": NaN,
+      "worst_molecule": -1,
+      "stability": {}
+    }
+  ]
+}

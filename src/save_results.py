@@ -41,7 +41,7 @@ import argparse
 import subprocess
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from .sync import _git, _say
 
@@ -68,6 +68,62 @@ def ahead_count(remote: str, branch: str) -> int:
 FORCED = ("db/ysc.sqlite",)
 FOLDERS = ("data/processed", "figures", "docs")
 FILES = ("VERSION", "README.md")
+
+
+def shrinking_receptors(local: Mapping[str, int],
+                        remote: Mapping[str, int]) -> list[tuple[str, int, int]]:
+    """
+    receptor ที่เครื่องนี้มีคะแนนน้อยกว่าบน GitHub
+
+    🔴 เคสจริง 5 ธ.ค. 2569 — เกือบทับผล docking 373 งานของอีกเครื่อง
+    ------------------------------------------------------------------
+    ฐานข้อมูลในเครื่องหนึ่งมีคะแนน B-RAF 437 งาน ส่วนบน GitHub มี 810
+    เพราะอีกเครื่องรันต่อแล้วส่งขึ้นไปก่อน ถ้าเครื่องแรกคอมมิตทับไป
+    ผลที่คำนวณไปแล้วราว 12 CPU-hours จะหายโดยไม่มีอะไรฟ้องเลย
+    เพราะ git มองว่าไฟล์ .sqlite เป็นก้อนไบนารีก้อนเดียว ไม่ใช่ตาราง
+
+    จำนวนคะแนนมีแต่เพิ่มขึ้น ไม่มีวันลดลงเอง การที่น้อยลงจึงแปลว่า
+    กำลังจะทับของใหม่ด้วยของเก่าเสมอ
+    """
+    out = []
+    for name, n_remote in sorted(remote.items()):
+        n_local = int(local.get(name, 0))
+        if name in local and n_local < int(n_remote):
+            out.append((name, n_local, int(n_remote)))
+    return out
+
+
+def score_counts(path) -> dict[str, int]:
+    """จำนวนคะแนนของแต่ละ receptor ในไฟล์ฐานข้อมูลหนึ่งไฟล์"""
+    from .peek_db import peek
+
+    return {name: done for name, _jobs, done in peek(path).receptors}
+
+
+def remote_score_counts(remote: str, branch: str, db_path: str):
+    """
+    จำนวนคะแนนของไฟล์ฐานข้อมูลที่อยู่บน GitHub ตอนนี้
+
+    คืน None ถ้าอ่านไม่ได้ เช่นยังไม่เคยส่งขึ้นไป หรือไม่มีเน็ต
+    กรณีนั้นข้ามการตรวจไป ไม่ใช่หยุดการบันทึกผล
+    """
+    import tempfile
+
+    _git("fetch", "-q", remote, branch)
+    res = subprocess.run(
+        ["git", "show", "{}/{}:{}".format(remote, branch, db_path)],
+        capture_output=True)
+    if res.returncode != 0 or not res.stdout:
+        return None
+    with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as fh:
+        fh.write(res.stdout)
+        tmp = fh.name
+    try:
+        return score_counts(tmp)
+    except Exception:                              # pragma: no cover - ไฟล์แปลก
+        return None
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 def run_tests() -> bool:
@@ -98,6 +154,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--branch", default="main")
     ap.add_argument("--skip-tests", action="store_true",
                     help="ข้ามการรันเทสต์ ใช้เมื่อเพิ่งรันไปแล้ว")
+    ap.add_argument("--allow-shrink", action="store_true",
+                    help="ยอมให้บันทึกแม้คะแนนน้อยกว่าบน GitHub "
+                         "ใช้เมื่อจงใจย้อนผลกลับเท่านั้น")
     args = ap.parse_args(list(argv) if argv is not None else None)
 
     _say("=" * 70)
@@ -109,6 +168,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not run_tests():
             _say("\n[หยุด] มีเทสต์ไม่ผ่าน ไม่ควรบันทึกผลตอนที่โค้ดยังมีปัญหา")
             return 1
+
+    # 🔴 ตรวจก่อนว่ากำลังจะทับผลที่อีกเครื่องส่งขึ้นไปแล้วหรือเปล่า
+    if not args.allow_shrink:
+        remote = remote_score_counts(args.remote, args.branch, FORCED[0])
+        if remote is not None and Path(FORCED[0]).exists():
+            shrink = shrinking_receptors(score_counts(FORCED[0]), remote)
+            if shrink:
+                _say("\n" + "=" * 70)
+                _say(" 🔴 หยุด — กำลังจะทับผลที่อยู่บน GitHub ด้วยของที่เก่ากว่า")
+                _say("=" * 70)
+                for name, mine, theirs in shrink:
+                    _say("      {:<16}เครื่องนี้ {:,}  บน GitHub {:,}"
+                         .format(name, mine, theirs))
+                _say("")
+                _say("      จำนวนคะแนนมีแต่เพิ่มขึ้น ไม่มีวันลดลงเอง")
+                _say("      แปลว่าอีกเครื่องรันต่อแล้วส่งขึ้นไปก่อน")
+                _say("")
+                _say("      ดึงของใหม่มาก่อนด้วย:  scripts\\sync.bat")
+                _say("      แล้วค่อยบันทึกผลใหม่อีกครั้ง")
+                return 1
 
     _say("\n[2/4] เก็บไฟล์ผลการทดลอง")
     if stage_everything():
