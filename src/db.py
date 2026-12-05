@@ -581,7 +581,8 @@ class Database:
         return int(row["id"]), created
 
     def claim_job(self, shard: int | None = None, of: int | None = None,
-                  source: str | None = None) -> dict | None:
+                  source: str | None = None,
+                  selected_by: str | None = None) -> dict | None:
         """
         จองงาน 1 ชิ้นแบบ atomic คืน None เมื่อไม่มีงานเหลือ
 
@@ -600,6 +601,14 @@ class Database:
         ถ้ามีใครชิงไปก่อนจริง ๆ rowcount จะเป็น 0 แล้วเราจะวนไปหางานใหม่
 
         source — จองเฉพาะงานของโมเลกุลที่ติดป้าย source นั้น
+
+        selected_by — จองเฉพาะงานที่ถูกเข้าคิวมาด้วยเหตุผลนั้น
+        🔴 แกนนี้ตรงกับวิธีที่คนแบ่งงานกันจริงมากที่สุด
+        เคสจริง 5 ธ.ค. 2569: คิวมีงานสองชุดคือ dude 995 งาน และ
+        seed_variance 784 งาน สองเครื่องต้องแบ่งกันทำโดยไม่ชน
+        แบ่งด้วย shard ไม่ได้เพราะต้องตกลงค่า of ให้ตรงกัน ซึ่งเครื่องหนึ่ง
+        เริ่มรันไปแล้ว ส่วน source ก็ไม่ตรงเพราะ seed_variance คร่อม
+        source สองกลุ่ม
         ------------------------------------------------------------------
         งานถูกหยิบตาม id จากน้อยไปมาก ซึ่งแปลว่า "งานที่สร้างทีหลังอยู่ท้ายคิว"
         ถ้าคิวมีงานค้างเป็นพัน แล้วงานที่ขั้นตอนถัดไปต้องใช้เพิ่งถูกสร้าง
@@ -625,6 +634,9 @@ class Database:
                       " JOIN molecules m ON m.id = st.molecule_id"
                       " WHERE m.source = :source)")
             params["source"] = str(source)
+        if selected_by is not None:
+            where += " AND selected_by = :selected_by"
+            params["selected_by"] = str(selected_by)
 
         con = self.conn
         for attempt in range(self.claim_max_retries):
