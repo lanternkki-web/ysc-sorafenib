@@ -12,29 +12,30 @@
     {
       "receptor": "craf_model",
       "n_molecules": 98,
-      "n_complete": 0,
-      "mean_sd": NaN,
-      "max_range": NaN,
-      "worst_molecule": -1,
-      "stability": {}
+      "n_complete": 98,
+      "mean_sd": 0.26404215575144274,
+      "max_range": 2.8610000000000007,
+      "worst_molecule": 1016,
+      "stability": {
+        "43": 0.8214497495399734,
+        "44": 0.9319722913859839,
+        "45": 0.8456781082277098,
+        "46": 0.906946867439442
+      }
     },
     {
       "receptor": "vegfr2_4asd",
       "n_molecules": 98,
-      "n_complete": 0,
-      "mean_sd": NaN,
-      "max_range": NaN,
-      "worst_molecule": -1,
-      "stability": {}
-    },
-    {
-      "receptor": "braf_1uwh",
-      "n_molecules": 22,
-      "n_complete": 0,
-      "mean_sd": NaN,
-      "max_range": NaN,
-      "worst_molecule": -1,
-      "stability": {}
+      "n_complete": 98,
+      "mean_sd": 0.24782248642659088,
+      "max_range": 2.8049999999999997,
+      "worst_molecule": 153,
+      "stability": {
+        "43": 0.8098198232825929,
+        "44": 0.8151345424083205,
+        "45": 0.8268439945331647,
+        "46": 0.7741160119000023
+      }
     }
   ]
 }
