@@ -80,12 +80,32 @@ class DbMergeReport:
     shared_baseline: int = 0
     conflicts: list[ScoreConflict] = field(default_factory=list)
     queue_mismatch: list[str] = field(default_factory=list)
+    queue_notes: list[str] = field(default_factory=list)
     config_mismatch: list[str] = field(default_factory=list)
+    config_hash_only_on_one_machine: list[str] = field(default_factory=list)
+    config_acknowledged: list[str] = field(default_factory=list)
+    job_config_mismatch: list[str] = field(default_factory=list)
+    dropped_scores: int = 0
     written_to: str | None = None
 
     @property
     def is_consistent(self) -> bool:
-        return not (self.conflicts or self.queue_mismatch or self.config_mismatch)
+        """
+        🔴 "จำนวนงานไม่เท่ากัน" ถูกย้ายออกจากเหตุผลที่ปฏิเสธการรวม
+
+        รุ่นแรกนับ queue_mismatch ที่มาจาก "จำนวนงานไม่เท่ากัน" เป็นเหตุให้
+        ปฏิเสธ ทั้งที่เป็นเรื่องปกติของการแบ่งงานกันทำ — ใครเข้าคิวเพิ่มทีหลัง
+        คิวก็ไม่เท่ากัน การรวมจับคู่ด้วย cache_key จึงยังถูกต้องทุกประการ
+        ผลคือคะแนนที่ dock มาแล้ว 784 งานรวมเข้าด้วยกันไม่ได้เลย
+        ตอนนี้จึงเหลือเป็นคำเตือน (queue_notes)
+
+        ส่วน config_mismatch ยังบล็อกอยู่ เพราะข้อมูลในฐานข้อมูลแยกไม่ได้ว่า
+        เป็นชุดที่ตั้งใจให้พารามิเตอร์ต่าง หรือมีคนแก้ config.yaml กลางทาง
+        ผู้ที่รันคำสั่งต้องระบุ hash ที่ยอมรับเองด้วย --expect-config
+        """
+        return not (self.conflicts or self.queue_mismatch
+                    or self.config_mismatch or self.job_config_mismatch
+                    or self.dropped_scores)
 
     def summary(self) -> str:
         lines = ["รวมผล docking จากฐานข้อมูล {} ไฟล์".format(len(self.sources)), ""]
@@ -116,7 +136,7 @@ class DbMergeReport:
 
         lines.append("")
         if self.queue_mismatch:
-            lines.append("🔴 คิวงานของแต่ละเครื่องไม่ตรงกัน — รวมผลไม่ได้")
+            lines.append("🔴 id ของสองเครื่องชี้ไปคนละงาน — รวมผลไม่ได้")
             lines.append("   การแบ่ง shard ใช้ jobs.id % of ถ้า id เหลื่อมกัน")
             lines.append("   งานบางชิ้นจะไม่มีเครื่องไหนทำเลยโดยไม่มีสัญญาณเตือน")
             for m in self.queue_mismatch[:10]:
@@ -125,6 +145,22 @@ class DbMergeReport:
             lines.append("   วิธีที่ถูกต้อง: สร้างคิวครั้งเดียวบนเครื่องเดียว")
             lines.append("   แล้วคัดลอกไฟล์ .sqlite ไปอีกเครื่องก่อนเริ่ม dock")
 
+        if self.dropped_scores:
+            lines.append("🔴 มีคะแนน {:,} งานที่ไฟล์ฐานไม่มีในคิว — จะหายไป".format(
+                self.dropped_scores))
+            lines.append("   ไฟล์แรกในรายการคือไฟล์ฐาน คิวของมันเป็นตัวกำหนด")
+            lines.append("   ว่าเก็บคะแนนของงานไหนได้")
+            lines.append("")
+            lines.append("   วิธีแก้: ใส่ไฟล์ที่คิวครบที่สุดไว้ก่อนใน --inputs")
+
+        if self.job_config_mismatch:
+            lines.append("🔴 งานเดียวกันถูกคำนวณด้วย config ต่างกัน — เทียบกันไม่ได้")
+            lines.append("   คะแนนที่คำนวณด้วยพารามิเตอร์ต่างกันเอามาจัดอันดับร่วมกันไม่ได้")
+            for m in self.job_config_mismatch[:10]:
+                lines.append("   {}".format(m))
+            lines.append("")
+            lines.append("   เทียบด้วย: python -m src.cli doctor  (ดูบรรทัด config hash)")
+
         if self.config_mismatch:
             lines.append("🔴 แต่ละเครื่องใช้ config คนละชุด — คะแนนเทียบกันไม่ได้")
             lines.append("   คะแนนที่คำนวณด้วยพารามิเตอร์ต่างกันเอามาจัดอันดับร่วมกันไม่ได้")
@@ -132,6 +168,30 @@ class DbMergeReport:
                 lines.append("   {}".format(m))
             lines.append("")
             lines.append("   เทียบด้วย: python -m src.cli doctor  (ดูบรรทัด config hash)")
+            if self.config_hash_only_on_one_machine:
+                lines.append("")
+                lines.append("   ถ้าต่างกันโดยเจตนา (เช่นชุด seed variance ที่ dock")
+                lines.append("   ด้วย random seed อื่น) ให้ยืนยันเป็นรายตัว:")
+                lines.append("     python -m src.cli merge-db --inputs ... \\")
+                lines.append("       {}".format(" ".join(
+                    "--expect-config {}".format(h)
+                    for h in self.config_hash_only_on_one_machine)))
+
+        if self.config_acknowledged:
+            lines.append("⚠️  รับทราบว่า config ต่างกันโดยเจตนา: {}".format(
+                ", ".join(h[:16] for h in self.config_acknowledged)))
+            lines.append("   คะแนนจาก config เหล่านี้ห้ามนำไปจัดอันดับร่วมกับชุดหลัก")
+            lines.append("")
+
+        if self.queue_notes:
+            lines.append("⚠️  คิวงานของสองไฟล์ไม่เท่ากัน (รวมได้ แต่ควรรู้ไว้)")
+            for m in self.queue_notes[:10]:
+                lines.append("   {}".format(m))
+            lines.append("   การรวมจับคู่ด้วย cache_key จึงไม่ผิด แต่ถ้าแบ่งงาน")
+            lines.append("   ด้วย --shard/--of ข้ามไฟล์คู่นี้ งานที่มีแค่ไฟล์เดียว")
+            lines.append("   จะไม่มีใครรับไป — แบ่งด้วย --selected-by แทน")
+            lines.append("")
+
 
         if self.conflicts:
             lines.append("🔴 พบค่าขัดกัน {} งาน — ผลสองเครื่องเทียบกันไม่ได้".format(
@@ -260,7 +320,7 @@ def read_scores(con: sqlite3.Connection) -> dict[str, sqlite3.Row]:
     rows = con.execute(
         """
         SELECT j.cache_key AS cache_key, r.run_uuid AS run_uuid,
-               r.command AS run_command, s.*
+               r.command AS run_command, r.config_hash AS config_hash, s.*
           FROM scores s
           JOIN jobs j ON j.id = s.job_id
           JOIN runs r ON r.id = s.run_id
@@ -327,18 +387,87 @@ def compare_configs(hashes: dict[str, set[str]]) -> list[str]:
     return problems
 
 
-def compare_queues(queues: dict[str, dict[int, str]]) -> list[str]:
+def one_sided_configs(hashes: dict[str, set[str]]) -> list[str]:
     """
-    ตรวจว่าคิวงานของทุกเครื่องเป็นคิวเดียวกันหรือไม่ คืนรายการปัญหาที่พบ
+    คืน config hash ที่ "บางเครื่องมี บางเครื่องไม่มี" เรียงแล้ว
 
-    ตรวจสองอย่างที่ทำให้การแบ่ง shard ผิดพลาดได้
-      1. จำนวนงานไม่เท่ากัน  -> บางงานไม่มีใครรับผิดชอบ
-      2. id เดียวกันแต่เป็นคนละงาน -> สองเครื่องทำงานคนละชุดโดยไม่รู้ตัว
+    แยกออกมาเป็นฟังก์ชันของตัวเองเพราะรายงานต้องบอกผู้ใช้ได้ว่า hash ตัวไหน
+    ที่ต้องยืนยันด้วย --expect-config ไม่ใช่ให้ไปอ่านเอาจากข้อความ
+    """
+    if len(hashes) < 2:
+        return []
+    labels = set(hashes)
+    return sorted(
+        h for h in {h for hs in hashes.values() for h in hs}
+        if {lbl for lbl, hs in hashes.items() if h in hs} != labels)
+
+
+def compare_job_configs(
+    job_configs: dict[str, dict[str, str]],
+) -> list[str]:
+    """
+    ตรวจว่า "งานเดียวกัน" ถูกคำนวณด้วย config เดียวกันทุกเครื่องหรือไม่
+
+    ทำไมต้องดูทีละงาน ไม่ใช่ดูชุด hash ทั้งไฟล์
+    ------------------------------------------------------------------
+    การดูชุด hash ทั้งไฟล์ตอบได้แค่ว่า "ไฟล์นี้มี hash ที่ไฟล์นั้นไม่มี"
+    ซึ่งเกิดขึ้นตามปกติเมื่อแบ่งงานกันทำ เช่นชุด seed variance ที่ต้อง dock
+    ด้วย random seed อื่นโดยเจตนา — มีแค่เครื่องที่รันมันเท่านั้นที่มี hash นั้น
+
+    สิ่งที่ทำให้คะแนนเทียบกันไม่ได้จริงคือ งานที่ cache_key ตรงกัน (งานเดียวกัน)
+    แต่สองเครื่องบันทึก config hash ไม่เหมือนกัน แปลว่า vina ถูกเรียกด้วย
+    พารามิเตอร์คนละชุดกับงานชิ้นเดียวกัน ซึ่งเป็นกรณีที่กลไกนี้ตั้งใจจะจับ
+    (มีคนแก้ config.yaml หลังคัดลอกคิวไปแล้ว)
+
+    job_configs: ชื่อไฟล์ -> {cache_key -> config hash ของ run ที่ให้คะแนน}
+    """
+    if len(job_configs) < 2:
+        return []
+
+    per_key: dict[str, dict[str, str]] = {}
+    for label, by_key in job_configs.items():
+        for cache_key, config_hash in by_key.items():
+            per_key.setdefault(cache_key, {})[label] = config_hash
+
+    problems: list[str] = []
+    for cache_key in sorted(per_key):
+        seen = per_key[cache_key]
+        if len(seen) < 2 or len(set(seen.values())) < 2:
+            continue
+        parts = ", ".join(
+            "{}={}".format(Path(lbl).name, h[:16])
+            for lbl, h in sorted(seen.items()))
+        problems.append("งาน {} — {}".format(cache_key[:16], parts))
+
+    return problems
+
+
+def compare_queues(
+    queues: dict[str, dict[int, str]],
+) -> tuple[list[str], list[str]]:
+    """
+    ตรวจว่าคิวงานของทุกเครื่องเป็นคิวเดียวกันหรือไม่
+
+    คืน (ปัญหาที่ต้องหยุด, คำเตือนที่รวมผลต่อได้)
+
+    🔴 "จำนวนงานไม่เท่ากัน" ไม่ใช่เหตุให้ปฏิเสธการรวมผล
+    ------------------------------------------------------------------
+    เคสจริงที่ทำให้งาน 784 ชิ้นเกือบรวมเข้าด้วยกันไม่ได้: เครื่องหนึ่ง dock
+    ชุด seed variance อยู่ อีกเครื่องเข้าคิวชุด DUD-E เพิ่ม 995 งานในช่วงเดียวกัน
+    คิวของเครื่องแรกจึงเป็นสับเซ็ตของอีกเครื่องแบบที่ id ทุกตัวตรงกันหมด
+
+    การรวมจับคู่ด้วย cache_key ซึ่งตรงกันทุกงาน การรวมจึงถูกต้องทุกประการ
+    สิ่งที่จำนวนงานต่างกันบอกได้จริงคือ "ยังมีงานที่ไม่มีใครทำ" ซึ่งรายงาน
+    นับไว้ในบรรทัด missing_jobs อยู่แล้ว จึงลดเหลือคำเตือน
+
+    สิ่งที่ยังต้องหยุดคือ id เดียวกันแต่ชี้ไปคนละงาน เพราะแปลว่าสองเครื่อง
+    สร้างคิวแยกกัน การแบ่งด้วย jobs.id % of จะข้ามงานไปโดยไม่มีสัญญาณเตือน
     """
     problems: list[str] = []
+    notes: list[str] = []
     labels = list(queues)
     if len(labels) < 2:
-        return problems
+        return problems, notes
 
     base_label = labels[0]
     base = queues[base_label]
@@ -346,19 +475,20 @@ def compare_queues(queues: dict[str, dict[int, str]]) -> list[str]:
     for label in labels[1:]:
         other = queues[label]
 
-        if len(base) != len(other):
-            problems.append(
-                "{} มี {:,} งาน แต่ {} มี {:,} งาน".format(
-                    Path(base_label).name, len(base), Path(label).name, len(other)))
-
         shifted = [jid for jid in sorted(set(base) & set(other))
                    if base[jid] != other[jid]]
         if shifted:
             problems.append(
                 "{} กับ {} มี id ที่ชี้ไปคนละงาน {:,} รายการ (เช่น id={})".format(
                     Path(base_label).name, Path(label).name, len(shifted), shifted[0]))
+            continue              # id เหลื่อมแล้ว จำนวนไม่เท่ากันไม่ใช่ประเด็น
 
-    return problems
+        if len(base) != len(other):
+            notes.append(
+                "{} มี {:,} งาน แต่ {} มี {:,} งาน (id ที่มีร่วมกันตรงกันหมด)".format(
+                    Path(base_label).name, len(base), Path(label).name, len(other)))
+
+    return problems, notes
 
 
 # ===========================================================================
@@ -369,6 +499,7 @@ def merge_databases(
     sources: Sequence[str | Path],
     out: str | Path | None = None,
     tolerance: float = 0.0,
+    expect_configs: Sequence[str] = (),
 ) -> DbMergeReport:
     """
     รวมผลจากฐานข้อมูลหลายไฟล์ คืนรายงาน
@@ -406,11 +537,34 @@ def merge_databases(
             con.close()
         report.scored_per_source[label] = len(scores[label])
 
-    report.queue_mismatch = compare_queues(queues)
-    report.config_mismatch = compare_configs(config_hashes)
+    report.queue_mismatch, report.queue_notes = compare_queues(queues)
+
+    # hash ที่อยู่ฝ่ายเดียว: รายงานเป็นตัวบล็อก เว้นแต่ผู้ใช้ยืนยันมาเป็นรายตัว
+    one_sided = one_sided_configs(config_hashes)
+    report.config_hash_only_on_one_machine = one_sided
+    acknowledged = sorted(set(expect_configs) & set(one_sided))
+    report.config_acknowledged = acknowledged
+    report.config_mismatch = [
+        m for m in compare_configs(config_hashes)
+        if not any(h[:16] in m for h in acknowledged)
+    ]
+    report.job_config_mismatch = compare_job_configs({
+        label: {k: (row["config_hash"] or "") for k, row in by_key.items()}
+        for label, by_key in scores.items()
+    })
 
     base_label = str(source_paths[0])
     report.total_jobs = len(queues[base_label])
+
+    # 🔴 คะแนนที่ไฟล์ฐานไม่มีคิวรองรับจะถูก _write_merged ข้ามไปเงียบ ๆ
+    #    ต้องนับไว้ ไม่ใช่ปล่อยให้ผู้ใช้ได้ไฟล์ที่ดูครบแต่คะแนนหาย
+    base_queue_keys = set(queues[base_label].values())
+    unholdable: set[str] = set()
+    for label, by_key in scores.items():
+        if label == base_label:
+            continue
+        unholdable |= set(by_key) - base_queue_keys
+    report.dropped_scores = len(unholdable - set(scores[base_label]))
 
     # -- หาคะแนนของแต่ละงาน และตรวจว่าเครื่องที่ทำงานเดียวกันได้ค่าตรงกันไหม --
     per_key: dict[str, dict[str, float]] = {}
@@ -588,9 +742,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--out", help="ไฟล์ปลายทาง (ไม่ระบุ = ตรวจอย่างเดียว ไม่เขียน)")
     ap.add_argument("--tolerance", type=float, default=0.0,
                     help="ยอมให้คะแนนต่างกันได้เท่าไร (ค่าเริ่มต้น 0 = ต้องตรงเป๊ะ)")
+    ap.add_argument("--expect-config", action="append", default=[],
+                    metavar="HASH", dest="expect_config",
+                    help="ยืนยันว่า config hash นี้ต่างกันโดยเจตนา "
+                         "(เช่นชุด seed variance) ระบุซ้ำได้หลายตัว")
     args = ap.parse_args(argv)
 
-    report = merge_databases(args.inputs, out=args.out, tolerance=args.tolerance)
+    report = merge_databases(args.inputs, out=args.out, tolerance=args.tolerance,
+                             expect_configs=args.expect_config)
 
     print("=" * 66)
     print(report.summary())

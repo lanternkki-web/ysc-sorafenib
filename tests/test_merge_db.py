@@ -203,10 +203,20 @@ def test_merge_does_not_modify_source_databases(tmp_path, base_config):
 
 def test_queue_mismatch_is_detected(tmp_path, base_config):
     """
-    ถ้าสองเครื่องสร้างคิวแยกกันจน job id ไม่ตรง ต้องตรวจจับและไม่รวมให้
+    ถ้าสองเครื่องสร้างคิวแยกกันจน job id ชี้ไปคนละงาน ต้องตรวจจับและไม่รวมให้
 
     นี่คือกับดักที่อันตรายที่สุดของการแบ่ง shard: claim_job ใช้ jobs.id % of
     ถ้า id เหลื่อมกัน งานบางชิ้นจะไม่มีเครื่องไหนทำเลย และไม่มีสัญญาณเตือนใด ๆ
+
+    🔴 เทสต์รุ่นแรกเขียนสถานการณ์ไม่ตรงกับที่ docstring อธิบาย
+    ------------------------------------------------------------------
+    รุ่นแรกใช้ seed_jobs(a, 4) กับ seed_jobs(b, 5) แล้วบอกว่า "id เลื่อนทั้งแถว"
+    แต่ seed_jobs เพิ่มโมเลกุลต่อท้าย id 1-4 ของสองเครื่องจึงชี้ไปงานเดียวกัน
+    ไม่มี id ไหนเลื่อน เทสต์ผ่านด้วยเงื่อนไข "จำนวนงานไม่เท่ากัน" ซึ่งเป็น
+    คนละเรื่องกับที่ตั้งใจจะตรวจ
+
+    รุ่นนี้ทำให้ id เลื่อนจริงโดยให้เครื่อง B เข้าคิวงานของ receptor อื่น
+    ไว้เป็น id 1 ก่อน งานที่เหลือจึงเลื่อนไปทั้งแถว
     """
     cfg = copy.deepcopy(base_config)
 
@@ -216,17 +226,101 @@ def test_queue_mismatch_is_detected(tmp_path, base_config):
     seed_jobs(a, 4)
     a.close()
 
-    # เครื่อง B สร้างคิวเองโดยมีโมเลกุลเกินมาหนึ่งตัว -> เลข id เลื่อนทั้งแถว
+    # เครื่อง B เข้าคิวงานของ receptor อื่นไว้ก่อน -> id 1 ชี้ไปคนละงานกับ A
     db_b = tmp_path / "b.sqlite"
     b = Database(db_b, config=cfg, worker_id="B")
     b.init_schema()
-    seed_jobs(b, 5)
+    # file_hash ต้องต่างด้วย ไม่ใช่แค่ชื่อ เพราะ add_receptor ยุบ receptor
+    # ที่ไฟล์เดียวกันเข้าด้วยกัน ถ้าใช้ hash เดิม cache_key จะเท่าเดิมและ id ไม่เลื่อน
+    other = b.add_receptor(
+        name="vegfr2_4asd", target="VEGFR2", file_hash="b" * 64,
+        box_center=(1.0, 2.0, 3.0), box_size=(22.0, 22.0, 22.0),
+        pdb_id="4ASD", chain="A", conformational_state="DFG-in",
+    )
+    seed_jobs(b, 1, receptor_id=other)
+    seed_jobs(b, 4)
     b.close()
 
     report = merge_databases([db_a, db_b], out=tmp_path / "merged.sqlite")
 
-    assert report.queue_mismatch, "ต้องรายงานว่าคิวงานของสองเครื่องไม่ตรงกัน"
+    assert report.queue_mismatch, "ต้องรายงานว่า id ของสองเครื่องชี้ไปคนละงาน"
     assert not report.is_consistent
+    assert any("คนละงาน" in m for m in report.queue_mismatch), \
+        "ข้อความต้องบอกว่าปัญหาคือ id ชี้ไปคนละงาน ไม่ใช่แค่จำนวนไม่เท่ากัน"
+
+
+def test_a_queue_that_only_grew_later_is_not_a_mismatch(tmp_path, base_config):
+    """
+    🔴 เครื่องหนึ่งเข้าคิวงานเพิ่มทีหลัง ไม่ใช่เหตุให้ปฏิเสธการรวมผล
+
+    เคสจริงที่ทำให้งาน 784 ชิ้น (ประมาณ 26 ชั่วโมงเครื่อง) เกือบหายไป
+    ------------------------------------------------------------------
+    เครื่องหนึ่ง dock ชุด seed variance เสร็จ 784 งาน อีกเครื่องเข้าคิวชุด
+    DUD-E เพิ่ม 995 งานในช่วงเดียวกัน คิวของเครื่องแรกจึงเป็น "สับเซ็ต"
+    ของอีกเครื่องแบบที่ id ทุกตัวตรงกันหมด
+
+    รุ่นแรกนับแค่ว่า "จำนวนงานไม่เท่ากัน" แล้วปฏิเสธการรวม ทั้งที่
+    การรวมจับคู่ด้วย cache_key ซึ่งตรงกันทุกงาน จึงปลอดภัยทุกประการ
+    ผลคือคะแนนที่ dock มาแล้วค้างอยู่ในไฟล์เดียวโดยไม่มีทางรวมเข้าด้วยกัน
+
+    สิ่งที่จำนวนงานต่างกันบอกได้จริงคือ "ยังมีงานที่ไม่มีใครทำ"
+    ซึ่งรายงานนับไว้ในบรรทัดของตัวเองอยู่แล้ว
+    """
+    cfg = copy.deepcopy(base_config)
+
+    db_big = tmp_path / "big.sqlite"
+    big = Database(db_big, config=cfg, worker_id="BIG")
+    big.init_schema()
+    seed_jobs(big, 6)
+    big.close()
+
+    # คัดลอกตอนมี 4 งาน แล้วเครื่องฐานเข้าคิวเพิ่มทีหลัง -> สร้างสถานะเดียวกัน
+    db_small = tmp_path / "small.sqlite"
+    small = Database(db_small, config=cfg, worker_id="SMALL")
+    small.init_schema()
+    seed_jobs(small, 4)
+    small.close()
+
+    report = merge_databases([db_big, db_small], out=tmp_path / "merged.sqlite")
+
+    assert not report.queue_mismatch, \
+        "คิวที่เป็นสับเซ็ตโดย id ตรงกันหมด ไม่ใช่ความไม่สอดคล้อง"
+    assert report.is_consistent, "ต้องรวมผลได้"
+    assert report.written_to, "ต้องเขียนไฟล์ผลลัพธ์ออกมาจริง"
+    assert report.queue_notes, "แต่ต้องบอกผู้ใช้ว่าคิวสองไฟล์ไม่เท่ากัน"
+
+
+def test_scores_the_base_queue_cannot_hold_are_reported_not_dropped(
+        tmp_path, base_config):
+    """
+    🔴 ถ้าไฟล์แรกไม่มีงานนั้นในคิว คะแนนจะถูกข้ามไปเงียบ ๆ — ต้องรายงาน
+
+    _write_merged ข้าม cache_key ที่ไฟล์ฐานไม่มีในคิว ซึ่งถูกต้องแล้ว
+    (ไม่เดาแทนผู้ใช้) แต่ถ้าไม่บอก ผู้ใช้จะได้ไฟล์ที่ดูสมบูรณ์ทั้งที่
+    คะแนนที่ dock มาด้วยเวลาจริงหายไป วิธีแก้คือใส่ไฟล์ที่คิวครบที่สุดไว้ก่อน
+    """
+    cfg = copy.deepcopy(base_config)
+
+    db_small = tmp_path / "small.sqlite"
+    small = Database(db_small, config=cfg, worker_id="SMALL")
+    small.init_schema()
+    seed_jobs(small, 3)
+    small.close()
+
+    db_big = tmp_path / "big.sqlite"
+    big = Database(db_big, config=cfg, worker_id="BIG")
+    big.init_schema()
+    seed_jobs(big, 5)
+    big.close()
+    _score_shard(db_big, cfg, shard=0, of=1, worker_id="BIG")
+
+    # ไฟล์ฐานคือไฟล์คิวเล็ก -> คะแนนของงานที่ 4 และ 5 ไม่มีที่เก็บ
+    report = merge_databases([db_small, db_big], out=tmp_path / "merged.sqlite")
+
+    assert report.dropped_scores == 2, \
+        "ต้องนับคะแนนที่ไฟล์ฐานไม่มีคิวรองรับ ไม่ใช่ข้ามเงียบ ๆ"
+    assert not report.is_consistent, "ไม่ควรเขียนไฟล์ที่ทำให้คะแนนหาย"
+    assert "ครบที่สุด" in report.summary(), "ต้องบอกวิธีแก้"
 
 
 def test_jobs_nobody_finished_are_reported(tmp_path, base_config):
@@ -586,6 +680,91 @@ def test_single_source_is_never_a_mismatch():
     """ไฟล์เดียวจะขัดกับใครไม่ได้ ต่อให้มี config หลายรุ่นก็ตาม"""
     from src.merge_db import compare_configs
     assert compare_configs({"ของเรา": {"aaa", "bbb", "ccc"}}) == []
+
+
+def test_the_same_job_scored_under_two_configs_blocks_the_merge():
+    """
+    🔴 อันตรายจริงคือ "งานเดียวกัน" ถูกคำนวณด้วย config ต่างกัน
+
+    cache_key ตรงกันแปลว่าเป็นงานเดียวกัน ถ้าสองเครื่องให้คะแนนงานนั้น
+    โดยบันทึก config hash ไม่เหมือนกัน แปลว่า vina ถูกเรียกด้วยพารามิเตอร์
+    คนละชุด คะแนนสองค่านั้นเทียบกันไม่ได้ และจะถูกนำไปจัดอันดับร่วมกัน
+    """
+    from src.merge_db import compare_job_configs
+
+    problems = compare_job_configs({
+        "ของเรา":    {"key1": "aaa", "key2": "aaa"},
+        "ของเพื่อน": {"key1": "bbb"},
+    })
+    assert problems, "ต้องเตือนและบล็อก"
+    assert any("key1" in p for p in problems), "ต้องบอกว่างานไหน"
+
+
+def test_an_acknowledged_config_no_longer_blocks_the_merge(tmp_path, base_config):
+    """
+    🔴 config ที่ตั้งใจให้ต่าง ต้องรวมผลได้ — แต่ต้องพูดออกมาว่าตั้งใจ
+
+    เคสจริง: ชุด seed variance ต้อง dock ด้วย random seed อื่นโดยเจตนา
+    config hash ของมันจึงมีอยู่แค่ในเครื่องที่รันมัน เครื่องอื่นไม่มีเลย
+    ถ้าปฏิเสธการรวมเสมอ คะแนนที่ dock มาแล้ว 784 งาน (ประมาณ 26 ชั่วโมงเครื่อง)
+    จะค้างอยู่ในไฟล์เดียวโดยไม่มีทางรวมเข้าด้วยกัน
+
+    แต่จะปล่อยผ่านเองโดยอัตโนมัติก็ไม่ได้ เพราะรูปร่างของข้อมูลเหมือนกันเป๊ะ
+    กับกรณีอันตราย (มีคนแก้ config.yaml กลางทาง แล้วครึ่งหนึ่งของอันดับ
+    ถูกคำนวณด้วยพารามิเตอร์คนละชุด) ข้อมูลในฐานข้อมูลแยกสองกรณีนี้ไม่ได้
+    คนที่รันคำสั่งเท่านั้นที่รู้ จึงต้องให้ระบุ hash ที่ยอมรับมาเอง
+    """
+    queue = _make_queue(tmp_path, base_config, n_jobs=4)
+    db_a = _copy_as(queue, "a.sqlite")
+    db_b = _copy_as(queue, "b.sqlite")
+
+    _score_shard(db_a, base_config, shard=0, of=2, worker_id="A")
+
+    changed = copy.deepcopy(base_config)
+    changed["docking"]["exhaustiveness"] = 99
+    _score_shard(db_b, changed, shard=1, of=2, worker_id="B")
+
+    blocked = merge_databases([db_a, db_b], out=tmp_path / "no.sqlite")
+    assert blocked.config_mismatch, "โดยปริยายต้องยังเตือนและไม่รวม"
+    assert not blocked.is_consistent
+
+    odd = [h for h in blocked.config_hash_only_on_one_machine]
+    assert odd, "ต้องบอกได้ว่า hash ไหนที่อยู่ฝ่ายเดียว"
+
+    ok = merge_databases([db_a, db_b], out=tmp_path / "merged.sqlite",
+                         expect_configs=odd)
+    assert ok.is_consistent, "เมื่อระบุว่ารับทราบแล้ว ต้องรวมผลได้"
+    assert ok.written_to
+    assert ok.config_acknowledged == sorted(odd)
+    assert len(_scores_by_cache_key(tmp_path / "merged.sqlite")) == 4, \
+        "ต้องได้คะแนนครบทั้งสี่งานจากสองเครื่อง"
+    assert "รับทราบ" in ok.summary(), "รายงานต้องบันทึกไว้ว่ามีการยอมรับ"
+
+
+def test_acknowledging_a_config_does_not_hide_a_real_conflict(tmp_path, base_config):
+    """
+    ธงรับทราบต้องไม่ปิดการตรวจอย่างอื่น — งานเดียวกันคนละ config ยังต้องบล็อก
+
+    ถ้าธงนี้ปิดการตรวจทั้งหมด มันจะกลายเป็นปุ่ม "ข้ามการตรวจ" ที่ผู้ใช้กด
+    ทุกครั้งที่เจอคำเตือน ซึ่งแย่กว่าไม่มีการตรวจเลย
+    """
+    queue = _make_queue(tmp_path, base_config, n_jobs=4)
+    db_a = _copy_as(queue, "a.sqlite")
+    db_b = _copy_as(queue, "b.sqlite")
+
+    _score_shard(db_a, base_config, shard=0, of=1, worker_id="A")
+
+    changed = copy.deepcopy(base_config)
+    changed["docking"]["exhaustiveness"] = 99
+    _score_shard(db_b, changed, shard=0, of=1, worker_id="B")
+
+    blocked = merge_databases([db_a, db_b], out=tmp_path / "no.sqlite")
+    report = merge_databases([db_a, db_b], out=tmp_path / "no2.sqlite",
+                             expect_configs=blocked.config_hash_only_on_one_machine)
+
+    assert report.job_config_mismatch, \
+        "งานเดียวกันถูกคำนวณด้วย config ต่างกัน ต้องรายงานเสมอ"
+    assert not report.is_consistent, "ต้องไม่เขียนไฟล์"
 
 
 def test_merge_is_allowed_when_config_history_matches(tmp_path, base_config):
