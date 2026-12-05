@@ -287,3 +287,45 @@ def test_the_report_says_the_top_k_cannot_be_separated():
 
     assert "27" in text
     assert "แยกกันไม่ได้" in text
+
+
+def test_report_computes_the_numbers_that_make_the_sd_readable():
+    """
+    🔴 "ส่วนเบี่ยงเบน 0.264 kcal/mol" ตอบไม่ได้ว่ามากหรือน้อย
+
+    ต้องมีตัวหาร: โมเลกุลที่เราจัดอันดับต่างกันแค่ไหน (between_sd)
+    และโมเลกุลที่อยู่ติดกันในอันดับต่างกันแค่ไหน (median_gap)
+    สองค่านี้เคยคิดด้วยมือแล้วเขียนลงเอกสารผลและอภิปรายคลาดจากค่าจริง
+    จึงต้องคำนวณไว้ในรายงาน ไม่ใช่ให้ใครคิดเอง
+    """
+    from src.seed_variance import summarise
+
+    # ค่าเฉลี่ยต่อโมเลกุลคือ -10, -9, -8 -> sd ระหว่างโมเลกุล = 1.0
+    # ช่องว่างของอันดับที่ติดกันคือ 1.0 กับ 1.0 -> มัธยฐาน 1.0
+    scores = {
+        1: {42: -10.0, 43: -10.0},
+        2: {42: -9.0, 43: -9.0},
+        3: {42: -8.0, 43: -8.0},
+    }
+    rep = summarise("craf_model", scores, seeds=[42, 43], base_seed=42)
+
+    assert rep.n_complete == 3
+    assert rep.between_sd == pytest.approx(1.0)
+    assert rep.median_gap == pytest.approx(1.0)
+
+
+def test_those_numbers_appear_in_the_printed_report():
+    """ถ้าคำนวณแล้วไม่พิมพ์ออกมา ก็ไม่มีใครได้ใช้"""
+    from src.seed_variance import summarise, format_report
+
+    scores = {
+        1: {42: -10.0, 43: -10.2},
+        2: {42: -9.0, 43: -9.1},
+        3: {42: -8.0, 43: -8.3},
+    }
+    rep = summarise("craf_model", scores, seeds=[42, 43], base_seed=42)
+    text = format_report([rep], seeds=[42, 43], k=20)
+
+    assert "ส่วนเบี่ยงเบนระหว่างโมเลกุล" in text
+    assert "มัธยฐานผลต่างของอันดับที่ติดกัน" in text
+    assert "ความผันผวนคิดเป็นสัดส่วนเท่าไร" in text

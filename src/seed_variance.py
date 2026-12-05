@@ -259,6 +259,10 @@ class ReceptorVariance:
     stability: dict[int, float] = field(default_factory=dict)
     #: ต้องห่างกันกี่อันดับ ค่าถึงจะต่างกันเกินความผันผวนจาก seed
     rank_resolution: int | None = None
+    #: ส่วนเบี่ยงเบนของคะแนน *ระหว่างโมเลกุล* — ตัวหารที่ทำให้ mean_sd อ่านได้
+    between_sd: float = float("nan")
+    #: มัธยฐานผลต่างของโมเลกุลที่อยู่ติดกันในอันดับ
+    median_gap: float = float("nan")
 
 
 def summarise(receptor: str, scores: Mapping[int, Mapping[int, float]],
@@ -274,8 +278,20 @@ def summarise(receptor: str, scores: Mapping[int, Mapping[int, float]],
     if len(scores) >= 3:
         rep.stability = order_stability(scores, base_seed)
     if complete and not math.isnan(rep.mean_sd):
-        rep.rank_resolution = rank_resolution(
-            [sp.mean for sp in complete.values()], rep.mean_sd)
+        means = [sp.mean for sp in complete.values()]
+        rep.rank_resolution = rank_resolution(means, rep.mean_sd)
+
+        # 🔴 ตัวเลขสองตัวนี้คือสิ่งที่ทำให้ mean_sd แปลความได้
+        #
+        # "ส่วนเบี่ยงเบน 0.264 kcal/mol" ตอบไม่ได้ว่ามากหรือน้อย จนกว่าจะรู้ว่า
+        # โมเลกุลที่เราจัดอันดับต่างกันแค่ไหน เคยเขียนสองค่านี้ด้วยมือลงเอกสาร
+        # ผลและอภิปราย แล้วคลาดจากค่าจริงในหลักพันของ kcal/mol
+        # จึงคำนวณไว้ในรายงานเสียเลย ไม่ต้องมีใครคิดเองอีก
+        if len(means) >= 2:
+            rep.between_sd = statistics.stdev(means)
+            ordered = sorted(means)
+            rep.median_gap = statistics.median(
+                ordered[i + 1] - ordered[i] for i in range(len(ordered) - 1))
     return rep
 
 
@@ -348,6 +364,15 @@ def format_report(reports: Sequence[ReceptorVariance], seeds: Sequence[int],
                       "ส่วนเบี่ยงเบนเฉลี่ยข้าม seed", rep.mean_sd),
                   "  {:<34}{:.3f} kcal/mol  (molecule_id {})".format(
                       "ช่วงที่กว้างที่สุด", rep.max_range, rep.worst_molecule)]
+            if not math.isnan(rep.between_sd):
+                L += ["  {:<34}{:.3f} kcal/mol".format(
+                          "ส่วนเบี่ยงเบนระหว่างโมเลกุล", rep.between_sd),
+                      "  {:<34}{:.1f}%".format(
+                          "ความผันผวนคิดเป็นสัดส่วนเท่าไร",
+                          100.0 * rep.mean_sd / rep.between_sd)]
+            if not math.isnan(rep.median_gap):
+                L += ["  {:<34}{:.3f} kcal/mol".format(
+                    "มัธยฐานผลต่างของอันดับที่ติดกัน", rep.median_gap)]
         if rep.stability:
             vals = [v for v in rep.stability.values() if not math.isnan(v)]
             if vals:
@@ -442,6 +467,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "receptors": [{
             "receptor": r.receptor, "n_molecules": r.n_molecules,
             "n_complete": r.n_complete, "mean_sd": r.mean_sd,
+            "between_sd": r.between_sd, "median_gap": r.median_gap,
             "max_range": r.max_range, "worst_molecule": r.worst_molecule,
             "rank_resolution": r.rank_resolution,
             "stability": {str(s): v for s, v in r.stability.items()},
