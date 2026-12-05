@@ -231,6 +231,22 @@ def run_doctor(argv: Sequence[str]) -> int:
         print("พบปัญหา {} อย่าง:".format(len(problems)))
         for p in problems:
             print("  - {}".format(p))
+
+        # 🔴 บอกปัญหาแล้วต้องบอกวิธีแก้ด้วย
+        #
+        # เครื่องของเพื่อนร่วมทีมติดอยู่ที่ "ไม่ได้ติดตั้ง xgboost" หลายวัน
+        # เพราะ doctor บอกแค่ว่าขาด ไม่ได้บอกว่าพิมพ์อะไรถึงจะได้มา
+        # และแพ็กเกจนั้นไม่ได้อยู่ใน requirements.txt ให้ไปอ่านเอาด้วย
+        if missing:
+            print()
+            print("ติดตั้งที่ขาดด้วยคำสั่งนี้ (ใน environment {})".format(
+                PROJECT_ENV_NAME))
+            print()
+            print("    pip install {}".format(" ".join(missing)))
+            print()
+            print("ถ้าเป็นแพ็กเกจที่ต้องลงผ่าน conda ให้ใช้")
+            print()
+            print("    conda install -c conda-forge {}".format(" ".join(missing)))
         return 1
     print("พร้อมทำงาน")
     return 0
@@ -245,8 +261,12 @@ def build_parser() -> argparse.ArgumentParser:
         "ดูตัวเลือกของแต่ละขั้นตอน:  python -m src.cli <ขั้นตอน> --help",
         "",
         "ตัวอย่างการแบ่งงานสองเครื่อง:",
-        "  เครื่อง A:  python -m src.cli dock --shard 0 --of 2",
-        "  เครื่อง B:  python -m src.cli dock --shard 1 --of 2",
+        "  เครื่อง A:  python -m src.cli dock --selected-by dude",
+        "  เครื่อง B:  python -m src.cli dock",
+        "",
+        "  (--shard 0 --of 2 ก็แบ่งได้ แต่ใช้ได้ต่อเมื่อคิวงานของสองเครื่อง",
+        "   เหมือนกันทุก id ถ้าเครื่องไหนเข้าคิวเพิ่มทีหลัง งานบางชิ้น",
+        "   จะไม่มีเครื่องไหนรับไปทำเลย)",
     ]
     return argparse.ArgumentParser(
         prog="python -m src.cli",

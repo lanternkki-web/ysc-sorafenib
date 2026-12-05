@@ -22,11 +22,21 @@ def test_help_lists_every_step(capsys):
 
 
 def test_help_shows_two_machine_example(capsys):
-    """ตัวอย่างการแบ่งงานสองเครื่องต้องอยู่ในข้อความช่วยเหลือ"""
+    """
+    ตัวอย่างการแบ่งงานสองเครื่องต้องอยู่ในข้อความช่วยเหลือ
+
+    🔴 ตัวอย่างเปลี่ยนจาก --shard เป็น --selected-by
+    ------------------------------------------------------------------
+    --shard 0 --of 2 ใช้ได้ต่อเมื่อคิวของสองเครื่องเหมือนกันทุก id
+    ซึ่งในงานจริงไม่เป็นอย่างนั้น เพราะมีการเข้าคิวงานชุดใหม่เพิ่มเรื่อย ๆ
+    งานที่มีแค่ในคิวของเครื่องหนึ่งจะไม่มีเครื่องไหนรับไปทำเลย
+    ข้อความช่วยเหลือจึงต้องเตือนข้อจำกัดนี้ไว้ ไม่ใช่โชว์เฉพาะคำสั่ง
+    """
     main([])
     out = capsys.readouterr().out
-    assert "--shard 0 --of 2" in out
-    assert "--shard 1 --of 2" in out
+    assert "--selected-by" in out
+    assert "--shard 0 --of 2" in out, "ยังต้องบอกว่าวิธีเดิมมีอยู่"
+    assert "ไม่มีเครื่องไหนรับไปทำ" in out, "ต้องเตือนข้อจำกัดของ --shard"
 
 
 def test_unknown_command_is_rejected_with_help(capsys):
@@ -436,3 +446,54 @@ def test_version_pinned_packages_stay_pinned():
 
     pinned = {n: v for n, v in REQUIRED_PACKAGES if v is not None}
     assert set(pinned) == {"rdkit", "meeko", "crem", "dimorphite-dl"}, pinned
+
+
+#: ลงผ่าน conda-forge เท่านั้น จึงอยู่ใน requirements.txt ในรูปคอมเมนต์
+CONDA_ONLY = {"rdkit"}
+
+
+def requirement_names(text: str) -> set[str]:
+    """ชื่อแพ็กเกจจากบรรทัดที่ pip จะอ่านจริง — ไม่นับคอมเมนต์"""
+    import re
+    names = set()
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        m = re.match(r"[A-Za-z0-9._-]+", line)
+        if m:
+            names.add(m.group(0).lower())
+    return names
+
+
+def test_every_package_doctor_requires_is_in_requirements():
+    """
+    🔴 doctor เรียกหาแพ็กเกจที่ requirements.txt ไม่ได้บอกให้ลง
+
+    เคสจริงบนเครื่องของเพื่อนร่วมทีม: ลงตาม requirements.txt ครบทุกบรรทัด
+    แล้ว doctor ยังไม่ผ่าน เพราะขาด lightgbm กับ xgboost ซึ่งอยู่ใน
+    REQUIRED_PACKAGES แต่ไม่เคยถูกเขียนลง requirements.txt เลย
+    สคริปต์อัปเดตที่เรียก doctor ต่อท้ายจึงหยุดทุกครั้งโดยไม่บอกว่าต้องลงอะไร
+
+    🔴 รุ่นแรกของเทสต์นี้ตรวจแค่ว่า "ชื่อนี้ปรากฏในไฟล์ไหม" ซึ่งไม่กัด
+    ------------------------------------------------------------------
+    ลองลบบรรทัด xgboost ออกแล้วเทสต์ยังผ่าน เพราะคำว่า xgboost ยังอยู่ใน
+    คอมเมนต์ที่อธิบายว่าทำไมต้องมี การตรวจจึงต้องอ่านเฉพาะบรรทัดที่ pip
+    จะอ่านจริง และ rdkit ที่ลงผ่าน conda-forge ต้องยกเว้นไว้ชัด ๆ
+    """
+    from pathlib import Path
+    from src.cli import REQUIRED_PACKAGES
+
+    have = requirement_names(Path("requirements.txt").read_text(encoding="utf-8"))
+    missing = [name for name, _ in REQUIRED_PACKAGES
+               if name.lower() not in have and name.lower() not in CONDA_ONLY]
+
+    assert missing == [], (
+        "doctor เรียกหาแพ็กเกจที่ requirements.txt ไม่ได้บอกให้ลง: {}\n"
+        "เครื่องที่ลงตามไฟล์นี้จะรัน doctor ไม่ผ่านโดยไม่รู้ว่าขาดอะไร"
+        .format(", ".join(missing)))
+
+
+def test_a_name_that_only_appears_in_a_comment_does_not_count():
+    """คอมเมนต์ไม่ได้ลงแพ็กเกจให้ใคร การตรวจต้องไม่นับมัน"""
+    assert requirement_names("# xgboost เป็นตัวหลัก\nnumpy>=1.26\n") == {"numpy"}
