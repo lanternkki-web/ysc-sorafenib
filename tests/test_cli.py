@@ -381,35 +381,27 @@ def test_thai_output_can_be_redirected_to_a_file(tmp_path):
 
 def test_save_results_script_keeps_the_figures():
     """
-    🔴 สคริปต์บันทึกผลต้องเก็บโฟลเดอร์ figures ด้วย
+    🔴 การบันทึกผลต้องเก็บโฟลเดอร์ figures ด้วย
 
-    เคสจริง: รัน `figures --all` ได้รูปครบ 9 รูปรวม fig_evaluation ที่เพิ่ง
-    วัดได้ครั้งแรก แล้วรัน save-results.bat ซึ่งรายงานว่า "เรียบร้อย"
-    แต่รูปไม่ได้ขึ้น GitHub เลยสักรูป เพราะสคริปต์ git add เฉพาะ
-    db/, data/processed, VERSION, README.md และ docs
+    เคสจริง: รัน figures --all ได้รูปครบรวม fig_evaluation ที่เพิ่งวัดได้
+    ครั้งแรก แล้วรันบันทึกผลซึ่งรายงานว่า "เรียบร้อย" แต่รูปไม่ได้ขึ้น
+    GitHub เลยสักรูป เพราะเก็บเฉพาะ db/, data/processed, VERSION,
+    README.md และ docs
 
     รูปคือผลการทดลองเหมือนกัน และเป็นของที่จะเอาไปทำโปสเตอร์โดยตรง
-    การที่มันมีอยู่แค่ในเครื่องเดียวคือความเสี่ยงแบบเดียวกับที่สคริปต์นี้
+    การที่มันมีอยู่แค่ในเครื่องเดียวคือความเสี่ยงแบบเดียวกับที่ขั้นตอนนี้
     ถูกเขียนขึ้นมาเพื่อป้องกันตั้งแต่แรก
+
+    ตรรกะย้ายจาก .bat มาอยู่ใน src/save_results.py แล้วเมื่อ 5 ธ.ค. 2569
+    เทสต์จึงตรวจที่นั่นแทน
     """
-    from pathlib import Path
+    from src.save_results import FILES, FOLDERS, FORCED
 
-    script = Path(__file__).resolve().parent.parent / "scripts" / "save-results.bat"
-    text = script.read_text(encoding="utf-8")
-
-    adds = [ln.strip() for ln in text.splitlines()
-            if ln.strip().startswith("git add") or " git add " in ln]
-    joined = "\n".join(adds)
-
-    assert "figures" in joined, "ต้อง git add figures ด้วย\n" + joined
-    assert "db/ysc.sqlite" in joined, "ต้องยังเก็บฐานข้อมูลอยู่"
-    assert "data/processed" in joined, "ต้องยังเก็บไฟล์ผลลัพธ์อยู่"
-
-# หมายเหตุ: เทสต์ของ scripts/sync.bat ย้ายไปอยู่ที่ tests/test_sync.py แล้ว
-# ตรรกะทั้งหมดย้ายจาก batch ไป src/sync.py เพราะ batch เขียนเทสต์ไม่ได้
-# และพังบนเครื่องจริงด้วยปัญหาการแปลคำสั่งของ cmd.exe (1 ธ.ค. 2569)
-
-
+    assert "figures" in FOLDERS, "ไม่ได้เก็บโฟลเดอร์ figures"
+    assert "data/processed" in FOLDERS
+    assert "docs" in FOLDERS
+    assert "db/ysc.sqlite" in FORCED, "ไม่ได้เก็บฐานข้อมูล"
+    assert "VERSION" in FILES and "README.md" in FILES
 def test_doctor_checks_every_library_a_step_needs():
     """
     🔴 doctor ต้องตรวจไลบรารีที่ขั้นตอนไหนก็ตามต้องใช้
