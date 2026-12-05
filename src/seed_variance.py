@@ -257,6 +257,8 @@ class ReceptorVariance:
     max_range: float = float("nan")
     worst_molecule: int = -1
     stability: dict[int, float] = field(default_factory=dict)
+    #: ต้องห่างกันกี่อันดับ ค่าถึงจะต่างกันเกินความผันผวนจาก seed
+    rank_resolution: int | None = None
 
 
 def summarise(receptor: str, scores: Mapping[int, Mapping[int, float]],
@@ -271,7 +273,43 @@ def summarise(receptor: str, scores: Mapping[int, Mapping[int, float]],
         rep.worst_molecule, rep.max_range = worst[0], worst[1].range
     if len(scores) >= 3:
         rep.stability = order_stability(scores, base_seed)
+    if complete and not math.isnan(rep.mean_sd):
+        rep.rank_resolution = rank_resolution(
+            [sp.mean for sp in complete.values()], rep.mean_sd)
     return rep
+
+
+#: ตัวคูณของช่วงความเชื่อมั่น 95% สำหรับผลต่างของค่าสองค่าที่วัดอิสระกัน
+#: sd ของผลต่าง = sd ของค่าเดี่ยว x sqrt(2)
+Z95 = 1.96
+
+
+def rank_resolution(values: Sequence[float], noise_sd: float,
+                    z: float = Z95) -> int | None:
+    """
+    ต้องห่างกันกี่อันดับ ค่าถึงจะต่างกันเกินความผันผวนจาก seed
+
+    🔴 ค่า sd เดี่ยว ๆ แปลความไม่ได้
+    ------------------------------------------------------------------
+    ส่วนเบี่ยงเบน 0.264 kcal/mol จะมากหรือน้อย ขึ้นกับว่าโมเลกุลที่เรา
+    จัดอันดับต่างกันแค่ไหน ถ้าโมเลกุลที่อยู่ติดกันในอันดับต่างกันแค่
+    0.020 kcal/mol อันดับนั้นก็แยกกันไม่ได้เลย
+
+    ผลจริง 5 ธ.ค. 2569 บนโมเลกุล 98 ตัว
+        craf_model   noise 0.264  เกณฑ์ 0.732 kcal/mol  ต้องห่าง 27 อันดับ
+        vegfr2_4asd  noise 0.248  เกณฑ์ 0.687 kcal/mol  ต้องห่าง 26 อันดับ
+
+    คืน None ถ้าไม่มีระยะห่างใดที่ทำให้ต่างกันเกินเกณฑ์ได้เลย
+    """
+    vals = sorted(float(v) for v in values)
+    if len(vals) < 2 or noise_sd is None or math.isnan(float(noise_sd)):
+        return None
+    critical = float(z) * float(noise_sd) * math.sqrt(2.0)
+    for d in range(1, len(vals)):
+        diffs = [vals[i + d] - vals[i] for i in range(len(vals) - d)]
+        if statistics.median(diffs) >= critical:
+            return d
+    return None
 
 
 def guard_has_data(reports: Sequence["ReceptorVariance"]) -> None:
@@ -315,6 +353,16 @@ def format_report(reports: Sequence[ReceptorVariance], seeds: Sequence[int],
             if vals:
                 L += ["  {:<34}{:.3f} ถึง {:.3f}".format(
                     "Spearman ของลำดับเทียบ seed ฐาน", min(vals), max(vals))]
+        if rep.rank_resolution is not None:
+            L += ["  {:<34}{} อันดับ".format(
+                "ต้องห่างกันเท่าไรถึงต่างกันจริง", rep.rank_resolution)]
+            if rep.rank_resolution > k:
+                L += ["",
+                      "  🔴 มากกว่า K = {} แปลว่าใน {} อันดับแรก".format(k, k),
+                      "     ไม่มีคู่ไหนที่บอกได้ว่าตัวไหนดีกว่าตัวไหน",
+                      "     ทั้งกลุ่มแยกกันไม่ได้ด้วยคะแนน docking",
+                      "     ต้องนำเสนอเป็นกลุ่มที่ผ่านการคัดเลือก",
+                      "     ห้ามนำเสนอว่าอันดับ 1 ดีกว่าอันดับ 2"]
         L.append("")
 
     L += ["-" * 70, "",
@@ -395,6 +443,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "receptor": r.receptor, "n_molecules": r.n_molecules,
             "n_complete": r.n_complete, "mean_sd": r.mean_sd,
             "max_range": r.max_range, "worst_molecule": r.worst_molecule,
+            "rank_resolution": r.rank_resolution,
             "stability": {str(s): v for s, v in r.stability.items()},
         } for r in reports],
     }, ensure_ascii=False, indent=2), encoding="utf-8")

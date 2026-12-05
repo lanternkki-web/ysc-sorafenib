@@ -227,3 +227,63 @@ def test_a_report_with_some_complete_molecules_passes():
 
     guard_has_data([ReceptorVariance(receptor="craf_model",
                                      n_molecules=98, n_complete=12)])
+
+
+# ===========================================================================
+# 5. ความละเอียดของอันดับ — ตัวเลขที่ทำให้ค่า sd มีความหมาย
+# ===========================================================================
+
+def test_rank_resolution_counts_how_far_apart_two_molecules_must_be():
+    """
+    🔴 ค่า sd เดี่ยว ๆ แปลความไม่ได้ ต้องเทียบกับความต่างระหว่างโมเลกุล
+
+    ส่วนเบี่ยงเบน 0.264 kcal/mol จะมากหรือน้อย ขึ้นกับว่าโมเลกุลที่เรา
+    จัดอันดับต่างกันแค่ไหน ถ้าโมเลกุลที่อยู่ติดกันในอันดับต่างกันแค่
+    0.020 kcal/mol แปลว่าอันดับนั้นแยกกันไม่ได้เลย
+
+    ฟังก์ชันนี้ตอบว่า "ต้องห่างกันกี่อันดับ ค่าถึงจะต่างกันจริง"
+    ซึ่งเป็นตัวเลขที่เอาไปเขียนในเล่มได้ตรง ๆ
+    """
+    from src.seed_variance import rank_resolution
+
+    # ค่าห่างกันทีละ 1.0 ส่วน noise เล็กมาก -> ห่างกันอันดับเดียวก็พอ
+    assert rank_resolution([float(i) for i in range(20)], noise_sd=0.01) == 1
+
+    # ค่าห่างกันทีละ 0.01 ส่วน noise ใหญ่ -> ต้องห่างกันหลายอันดับ
+    far = rank_resolution([0.01 * i for i in range(100)], noise_sd=0.25)
+    assert far > 20
+
+
+def test_rank_resolution_returns_none_when_nothing_is_separable():
+    """
+    ถ้าไม่มีคู่ไหนต่างกันเกิน noise เลย ต้องบอกว่าแยกไม่ได้
+    ไม่ใช่คืนตัวเลขที่ดูเหมือนตอบได้
+    """
+    from src.seed_variance import rank_resolution
+
+    assert rank_resolution([1.0, 1.0, 1.0, 1.0], noise_sd=0.5) is None
+
+
+def test_rank_resolution_needs_enough_molecules():
+    from src.seed_variance import rank_resolution
+
+    assert rank_resolution([1.0], noise_sd=0.1) is None
+
+
+def test_the_report_says_the_top_k_cannot_be_separated():
+    """
+    🔴 ถ้าต้องห่างกันมากกว่า K อันดับ แปลว่าทั้ง K อันดับแรกแยกกันไม่ได้
+
+    ผลจริง 5 ธ.ค. 2569: ต้องห่างกัน 27 อันดับ ส่วน K = 20
+    แปลว่าใน 20 อันดับแรก ไม่มีคู่ไหนที่บอกได้ว่าตัวไหนดีกว่าตัวไหน
+    การนำเสนอว่า "อันดับ 1 ดีกว่าอันดับ 2" จึงไม่มีหลักฐานรองรับ
+    """
+    from src.seed_variance import ReceptorVariance, format_report
+
+    rep = ReceptorVariance(receptor="craf_model", n_molecules=98,
+                           n_complete=98, mean_sd=0.264, max_range=2.861,
+                           worst_molecule=1016, rank_resolution=27)
+    text = format_report([rep], seeds=[42, 43, 44, 45, 46], k=20)
+
+    assert "27" in text
+    assert "แยกกันไม่ได้" in text
