@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .db import Database, load_config
-from .dock import DockingResult, LigandPrepError, VinaError, dock_structure
+from .dock import DockingResult, LigandPrepError, VinaError, dock_structure, MachineSuspended
 
 
 @dataclass
@@ -41,6 +41,8 @@ class WorkerStats:
     n_done: int = 0
     n_from_cache: int = 0
     n_failed: int = 0
+    #: งานที่ถูกคืนเข้าคิวเพราะเครื่องหลับ ไม่นับเป็นความล้มเหลว
+    n_suspended: int = 0
     wall_seconds: float = 0.0
     cpu_seconds: float = 0.0
     errors: list[str] = field(default_factory=list)
@@ -54,6 +56,10 @@ class WorkerStats:
             "งานที่ทำเสร็จ      : {:,}".format(self.n_done),
             "ได้จาก cache       : {:,}".format(self.n_from_cache),
             "ล้มเหลว            : {:,}".format(self.n_failed),
+        ] + ([
+            "เครื่องหลับ คืนคิว  : {:,}  (ไม่นับเป็นความล้มเหลว)".format(
+                self.n_suspended),
+        ] if self.n_suspended else []) + [
             "เวลาที่ใช้จริง      : {:.1f} วินาที".format(self.wall_seconds),
             "CPU time รวม       : {:.1f} วินาที ({:.2f} ชม.)".format(
                 self.cpu_seconds, self.cpu_seconds / 3600),
@@ -445,6 +451,16 @@ class Worker:
                 seed=int(job["seed"]),
                 on_sample=lambda w, c: self.db.heartbeat(job_id),
             )
+        except MachineSuspended as exc:
+            # 🔴 เครื่องหลับระหว่างรัน ไม่ใช่ความผิดของโมเลกุล
+            # คืนงานเข้าคิวโดยไม่นับเป็นการลอง ไม่งั้นเครื่องที่หลับสามคืน
+            # ติดกันจะทำให้งานที่ไม่มีปัญหาถูกตีตราว่าล้มเหลวถาวร
+            self.db.release_job(job_id, str(exc)[:500])
+            stats.n_suspended += 1
+            if verbose:
+                print("  งาน {:>6}  เครื่องหลับระหว่างรัน — คืนงานเข้าคิวแล้ว"
+                      .format(job_id))
+            return
         except (LigandPrepError, VinaError, ValueError) as exc:
             self.db.fail_job(job_id, str(exc)[:500])
             stats.n_failed += 1

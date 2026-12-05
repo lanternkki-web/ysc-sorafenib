@@ -834,3 +834,49 @@ def test_source_filter_combines_with_shard(make_db):
     assert seen, "ต้องได้งานบ้าง"
     assert all(i % 2 == 0 for i in seen), "ต้องได้เฉพาะงานของ shard 0"
     assert set(seen) <= set(ids)
+
+
+# ===========================================================================
+# คืนงานเข้าคิวโดยไม่นับเป็นการลอง
+# ===========================================================================
+
+def _one_job(db) -> int:
+    rec = seed_receptor(db)
+    mol = db.add_molecule(smiles="CCO", inchikey="AAAAAAAAAAAAAA-BBBBBBBBBB-N")
+    st = db.add_structure(mol, "pH7.4_s0", "CCO", "AAAAAAAAAAAAAA-BBBBBBBBBB-N")
+    job_id, _ = db.enqueue_job(structure_id=st, receptor_id=rec,
+                               exhaustiveness=8, seed=42, vina_version="1.2.7")
+    return job_id
+
+
+def test_release_job_puts_it_back_without_counting_an_attempt(make_db):
+    """
+    🔴 เครื่องหลับระหว่างรัน ต้องไม่กินโควตาการลอง
+
+    ถ้านับเป็นการลอง เครื่องที่หลับสามคืนติดกันจะทำให้งานที่ไม่มีปัญหาอะไร
+    ถูกตีตราว่าล้มเหลวถาวร แล้วไม่มีใครรู้ว่าเสียผลไปเพราะอะไร
+    """
+    db = make_db()
+    job_id = _one_job(db)
+
+    claimed = db.claim_job()
+    assert claimed is not None and claimed["attempts"] == 1
+
+    db.release_job(job_id, "เครื่องหลับ")
+
+    row = db.conn.execute(
+        "SELECT status, attempts, last_error FROM jobs WHERE id = ?",
+        (job_id,)).fetchone()
+    assert row["status"] == "pending"
+    assert row["attempts"] == 0, "ยังนับเป็นการลองอยู่"
+    assert "หลับ" in (row["last_error"] or "")
+
+
+def test_release_job_never_makes_attempts_negative(make_db):
+    db = make_db()
+    job_id = _one_job(db)
+
+    db.release_job(job_id, "ยังไม่เคยลอง")
+    row = db.conn.execute(
+        "SELECT attempts FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    assert row["attempts"] == 0
