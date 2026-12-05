@@ -350,6 +350,7 @@ class Worker:
         of: int | None = None,
         dock_fn=dock_structure,
         source: str | None = None,
+        selected_by: str | None = None,
     ) -> None:
         self.db = db
         self.config = config
@@ -357,6 +358,7 @@ class Worker:
         self.shard = shard
         self.of = of
         self.source = source
+        self.selected_by = selected_by
         self.dock_fn = dock_fn
         self.stop_requested = False
         self._current_job_id: int | None = None
@@ -384,7 +386,8 @@ class Worker:
                 break
 
             job = self.db.claim_job(shard=self.shard, of=self.of,
-                                    source=self.source)
+                                    source=self.source,
+                                    selected_by=self.selected_by)
             if job is None:
                 if self.db.requeue_stale_jobs():
                     continue          # มีงานค้างถูกคืนมา ลองใหม่
@@ -520,6 +523,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--source", default=None,
         help="ทำเฉพาะงานของสารกลุ่มนี้ก่อน เช่น validation หรือ reference "
              "(ไม่ใส่ = ไล่ทั้งคิวตามลำดับ id)")
+    p_run.add_argument(
+        "--selected-by", default=None,
+        help="ทำเฉพาะงานที่เข้าคิวมาด้วยเหตุผลนี้ เช่น dude หรือ seed_variance "
+             "(ใช้แบ่งงานข้ามเครื่องให้ไม่ซ้อนกัน)")
     p_run.add_argument("--quiet", action="store_true")
 
     p_st = sub.add_parser("status", help="ดูสถานะคิว")
@@ -641,11 +648,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     # ตรวจไฟล์ receptor ก่อนเริ่ม ไม่ใช่หลังจาก dock ไปแล้วหลายชั่วโมง
     verify_receptor_files(db)
 
-    run_id = db.start_run(command="worker run shard={} of={}{}".format(
+    run_id = db.start_run(command="worker run shard={} of={}{}{}".format(
         args.shard, args.of,
-        " source={}".format(args.source) if args.source else ""))
+        " source={}".format(args.source) if args.source else "",
+        " selected_by={}".format(args.selected_by) if args.selected_by else ""))
     worker = Worker(db, config, run_id, shard=args.shard, of=args.of,
-                    source=args.source)
+                    source=args.source, selected_by=args.selected_by)
 
     signal.signal(signal.SIGINT, worker.request_stop)
     try:
@@ -658,6 +666,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     print("เริ่มทำงาน docking  (worker {})".format(db.worker_id))
     if args.of:
         print("แบ่งงาน: shard {} จาก {}".format(args.shard, args.of))
+    if args.selected_by:
+        print("ทำเฉพาะงานกลุ่ม: {}".format(args.selected_by))
+    if args.source:
+        print("ทำเฉพาะสารกลุ่ม: {}".format(args.source))
     print("งานที่รออยู่: {:,}".format(pending))
     print("=" * 62)
 

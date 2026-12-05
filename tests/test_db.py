@@ -880,3 +880,65 @@ def test_release_job_never_makes_attempts_negative(make_db):
     row = db.conn.execute(
         "SELECT attempts FROM jobs WHERE id = ?", (job_id,)).fetchone()
     assert row["attempts"] == 0
+
+
+# ===========================================================================
+# แบ่งงานข้ามเครื่องด้วย selected_by
+# ===========================================================================
+
+def test_claim_job_can_filter_by_selected_by(make_db):
+    """
+    🔴 แบ่งงานข้ามเครื่องโดยไม่ให้ซ้อนกัน
+
+    เคสจริง 5 ธ.ค. 2569: คิวมีงานสองชุดที่เข้ามาคนละเหตุผล
+
+        dude            995 งาน
+        seed_variance   784 งาน  (อยู่ใน source สองกลุ่ม)
+
+    สองเครื่องต้องแบ่งกันทำโดยไม่ชน การแบ่งด้วย shard ใช้ไม่ได้เพราะ
+    ต้องตกลงค่า of ให้ตรงกันทั้งสองเครื่อง ซึ่งเครื่องหนึ่งเริ่มรันไปแล้ว
+    ส่วนการแบ่งด้วย source ก็ไม่ตรง เพราะ seed_variance คร่อม source
+    สองกลุ่ม (legacy_import กับ reference_ligand)
+
+    selected_by บอกตรง ๆ ว่างานชิ้นนี้ถูกเข้าคิวมาด้วยเหตุผลอะไร
+    จึงเป็นแกนที่ตรงกับวิธีที่คนแบ่งงานกันจริง
+    """
+    db = make_db()
+    rec = seed_receptor(db)
+    ids = {}
+    for i, tag in enumerate(("dude", "seed_variance")):
+        mol = db.add_molecule(smiles="CC" * (i + 1),
+                              inchikey="KEY{:011d}-X-N".format(i))
+        st = db.add_structure(mol, "pH7.4_s0", "CC" * (i + 1),
+                              "KEY{:011d}-X-N".format(i))
+        ids[tag], _ = db.enqueue_job(
+            structure_id=st, receptor_id=rec, exhaustiveness=8,
+            seed=42, vina_version="1.2.7", selected_by=tag)
+
+    got = db.claim_job(selected_by="dude")
+    assert got is not None and got["id"] == ids["dude"]
+
+    again = db.claim_job(selected_by="dude")
+    assert again is None, "มีงาน dude แค่ชิ้นเดียว ต้องไม่หยิบของกลุ่มอื่นมา"
+
+    other = db.claim_job(selected_by="seed_variance")
+    assert other is not None and other["id"] == ids["seed_variance"]
+
+
+def test_selected_by_and_shard_work_together(make_db):
+    db = make_db()
+    rec = seed_receptor(db)
+    for i in range(6):
+        key = "AAA{:011d}-X-N".format(i)
+        mol = db.add_molecule(smiles="C" * (i + 2), inchikey=key)
+        st = db.add_structure(mol, "pH7.4_s0", "C" * (i + 2), key)
+        db.enqueue_job(structure_id=st, receptor_id=rec, exhaustiveness=8,
+                       seed=42, vina_version="1.2.7", selected_by="dude")
+
+    seen = []
+    while True:
+        job = db.claim_job(shard=0, of=2, selected_by="dude")
+        if job is None:
+            break
+        seen.append(job["id"])
+    assert seen and all(i % 2 == 0 for i in seen)
