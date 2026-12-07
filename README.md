@@ -2,6 +2,19 @@
 Design and Development of a Multi-Objective Ranking Method for Sorafenib
 Derivatives against C-RAF and VEGFR2 through Scaffold-Based Molecular Generation
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24882016.svg)](https://doi.org/10.5281/zenodo.24882016)
+
+## การอ้างอิง
+
+โครงงานนี้มีรหัสอ้างอิงถาวร (DOI) ตามที่ข้อเสนอข้อ 7.5 กำหนดไว้
+
+| | DOI | ใช้เมื่อไร |
+|---|---|---|
+| **ทุกเวอร์ชัน** | `10.5281/zenodo.24882016` | **ใช้อันนี้ในเล่ม** — ชี้ไปเวอร์ชันล่าสุดเสมอ |
+| เวอร์ชัน 1.0 | `10.5281/zenodo.24882017` | ใช้เมื่อต้องการอ้างถึงเวอร์ชันนั้นเจาะจง |
+
+เผยแพร่เมื่อ 6 ธ.ค. 2569 · สัญญาอนุญาต CC BY 4.0
+
 ---
 
 ## สถานะการพัฒนา
