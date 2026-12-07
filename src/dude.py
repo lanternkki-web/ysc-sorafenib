@@ -248,6 +248,47 @@ def roc_auc(scores: Sequence[float], labels: Sequence[int]) -> float:
     return (rank_sum - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg)
 
 
+def pr_auc(scores: Sequence[float], labels: Sequence[int]) -> float:
+    """
+    พื้นที่ใต้กราฟ precision-recall (average precision)
+
+    ข้อเสนอข้อ 7.3 ประกาศไว้คู่กับ ROC-AUC เพราะสองค่านี้ตอบคนละคำถาม
+    เมื่อข้อมูลไม่สมดุล (ที่นี่ หลอก:จริง = 9:1)
+
+        ROC-AUC ตอบว่า "เรียงลำดับได้ดีไหม" โดยให้น้ำหนักสองคลาสเท่ากัน
+        PR-AUC  ตอบว่า "ถ้าหยิบกลุ่มหัวตารางไปใช้จริง จะได้ของจริงกี่ส่วน"
+
+    ชุดที่มีสารหลอกท่วมอย่างของ DUD-E ค่า ROC-AUC จะดูดีได้ทั้งที่กลุ่ม
+    หัวตารางเต็มไปด้วยสารหลอก เพราะสารหลอกที่อยู่ท้ายแถวนับรวมมาช่วยด้วย
+
+    🔴 เส้นฐานของ PR-AUC ไม่ใช่ 0.5
+    ------------------------------------------------------------------
+    เส้นฐานคือสัดส่วนสารออกฤทธิ์ในชุด (ที่นี่ 0.10) PR-AUC = 0.30 จึงแปลว่า
+    ดีกว่าสุ่มสามเท่า ไม่ใช่ "แย่" รายงานต้องพิมพ์เส้นฐานกำกับไว้เสมอ
+
+    🔴 คะแนนที่เสมอกันต้องนับแบบเสียเปรียบตัวเอง
+    ------------------------------------------------------------------
+    คะแนน Vina ปัดเหลือทศนิยมหนึ่งถึงสองตำแหน่ง ค่าเสมอจึงเกิดบ่อยมาก
+    ถ้าเรียงสารออกฤทธิ์ไว้หน้าสารหลอกเมื่อคะแนนเท่ากัน ตัวเลขจะสวยขึ้น
+    โดยที่ docking ไม่ได้เก่งขึ้นเลย จึงเรียงด้วย (คะแนน, label) เหมือน
+    enrichment_factor คือสารหลอกมาก่อนเมื่อเสมอ ได้ค่าที่เป็นขอบล่าง
+    """
+    n = len(scores)
+    n_pos = sum(int(l) for l in labels)
+    if n == 0 or n_pos == 0 or n_pos == n:
+        return float("nan")
+
+    order = sorted(range(n), key=lambda i: (float(scores[i]), int(labels[i])))
+
+    total = 0.0
+    hits = 0
+    for seen, i in enumerate(order, start=1):
+        if int(labels[i]) == 1:
+            hits += 1
+            total += hits / seen        # precision ณ จุดที่เจอของจริงตัวนี้
+    return total / n_pos
+
+
 def enrichment_factor(
     scores: Sequence[float], labels: Sequence[int], fraction: float
 ) -> float:
@@ -527,6 +568,64 @@ def do_prepare(args, config) -> int:
     return 0
 
 
+def format_report(results: Sequence[Mapping[str, Any]],
+                  skipped: Sequence[str]) -> str:
+    """
+    จัดข้อความรายงานผล DUD-E
+
+    แยกออกมาจาก do_report เพื่อให้เทสต์ตรวจได้ว่า "ค่าที่ข้อเสนอประกาศไว้
+    ถูกพิมพ์ออกมาจริง" โดยไม่ต้องมีฐานข้อมูลที่ dock เสร็จแล้ว
+    """
+    lines = ["=" * 74, "ผลการตรวจสอบด้วย DUD-E", "=" * 74, ""]
+    for s in skipped:
+        lines.append("  ⬜ {}".format(s))
+    if skipped:
+        lines.append("")
+
+    for r in results:
+        ratio = r["n_decoys"] / max(1, r["n_actives"])
+        lines += [
+            "  {} (DUD-E: {})".format(r["receptor"], r["dude_target"]),
+            "    {:<34}{:>10,} จริง / {:,} หลอก  ({:.0f}:1)".format(
+                "สารที่มีคะแนนแล้ว", r["n_actives"], r["n_decoys"], ratio),
+        ]
+        if r["n_missing"]:
+            lines.append("    {:<34}{:>10,}".format(
+                "ยังไม่มีคะแนน", r["n_missing"]))
+        lines += [
+            "    {:<34}{:>10.3f}".format("ROC-AUC (ค่าหลัก)", r["auc"]),
+            "    {:<34}{:>10.3f}".format("PR-AUC", r["pr_auc"]),
+            "    {:<34}{:>10.3f}".format("   เส้นฐานของ PR-AUC",
+                                         r["pr_baseline"]),
+            "    {:<34}{:>10.3f}".format("BEDROC (alpha=20)", r["bedroc20"]),
+            "    {:<34}{:>10.1f}".format("EF 1%", r["ef1"]),
+            "    {:<34}{:>10.1f}".format("EF 5%", r["ef5"]),
+            "    {:<34}{:>10.1f}".format("EF 20%", r["ef20"]),
+            "",
+            "    {}".format(verdict(r["auc"])),
+            "",
+        ]
+
+    if results:
+        lines += [
+            "-" * 74,
+            "  ROC-AUC คือความน่าจะเป็นที่สารออกฤทธิ์จริงได้คะแนนดีกว่าสารหลอก",
+            "  เมื่อหยิบมาอย่างละหนึ่งตัว  (0.5 = เดาสุ่ม)",
+            "",
+            "  🔴 PR-AUC ต้องอ่านเทียบเส้นฐาน ไม่ใช่เทียบ 0.5",
+            "     เส้นฐานคือสัดส่วนสารออกฤทธิ์ในชุด ชุดนี้สารหลอกท่วม 9:1",
+            "     ROC-AUC จึงดูดีได้ทั้งที่กลุ่มหัวตารางยังมีสารหลอกปนมาก",
+            "",
+            "  🔴 EF ขึ้นกับสัดส่วนหลอก:จริง ต้องระบุสัดส่วนคู่กันเสมอ",
+            "     ROC-AUC กับ BEDROC ไม่ขึ้นกับสัดส่วน จึงเทียบข้ามงานได้",
+            "",
+            "  🔴 ผลนี้ตรวจสอบ 'วิธีการ docking' ไม่ได้ตรวจว่าโมเลกุล",
+            "     ที่เราคัดมาจะออกฤทธิ์จริง ซึ่งต้องสังเคราะห์และวัดเท่านั้น",
+        ]
+    lines.append("=" * 74)
+    return "\n".join(lines)
+
+
 def do_report(args, config) -> int:
     from .db import Database
 
@@ -561,53 +660,17 @@ def do_report(args, config) -> int:
                 "n_actives": sum(labs),
                 "n_decoys": len(labs) - sum(labs),
                 "auc": roc_auc(scores, labs),
+                "pr_auc": pr_auc(scores, labs),
+                "pr_baseline": sum(labs) / len(labs) if labs else float("nan"),
                 "ef1": enrichment_factor(scores, labs, 0.01),
                 "ef5": enrichment_factor(scores, labs, 0.05),
+                "ef20": enrichment_factor(scores, labs, 0.20),
                 "bedroc20": bedroc(scores, labs, 20.0),
             })
     finally:
         db.close()
 
-    lines = ["=" * 74, "ผลการตรวจสอบด้วย DUD-E", "=" * 74, ""]
-    for s in skipped:
-        lines.append("  ⬜ {}".format(s))
-    if skipped:
-        lines.append("")
-
-    for r in results:
-        ratio = r["n_decoys"] / max(1, r["n_actives"])
-        lines += [
-            "  {} (DUD-E: {})".format(r["receptor"], r["dude_target"]),
-            "    {:<34}{:>10,} จริง / {:,} หลอก  ({:.0f}:1)".format(
-                "สารที่มีคะแนนแล้ว", r["n_actives"], r["n_decoys"], ratio),
-        ]
-        if r["n_missing"]:
-            lines.append("    {:<34}{:>10,}".format(
-                "ยังไม่มีคะแนน", r["n_missing"]))
-        lines += [
-            "    {:<34}{:>10.3f}".format("AUC (ค่าหลัก)", r["auc"]),
-            "    {:<34}{:>10.3f}".format("BEDROC (alpha=20)", r["bedroc20"]),
-            "    {:<34}{:>10.1f}".format("EF 1%", r["ef1"]),
-            "    {:<34}{:>10.1f}".format("EF 5%", r["ef5"]),
-            "",
-            "    {}".format(verdict(r["auc"])),
-            "",
-        ]
-
-    if results:
-        lines += [
-            "-" * 74,
-            "  AUC คือความน่าจะเป็นที่สารออกฤทธิ์จริงได้คะแนนดีกว่าสารหลอก",
-            "  เมื่อหยิบมาอย่างละหนึ่งตัว  (0.5 = เดาสุ่ม)",
-            "",
-            "  🔴 EF ขึ้นกับสัดส่วนหลอก:จริง ต้องระบุสัดส่วนคู่กันเสมอ",
-            "     AUC กับ BEDROC ไม่ขึ้นกับสัดส่วน จึงเทียบข้ามงานได้",
-            "",
-            "  🔴 ผลนี้ตรวจสอบ 'วิธีการ docking' ไม่ได้ตรวจว่าโมเลกุล",
-            "     ที่เราคัดมาจะออกฤทธิ์จริง ซึ่งต้องสังเคราะห์และวัดเท่านั้น",
-        ]
-    lines.append("=" * 74)
-    print("\n".join(lines))
+    print(format_report(results, skipped))
 
     if results:
         out = out_dir / "dude_results.json"

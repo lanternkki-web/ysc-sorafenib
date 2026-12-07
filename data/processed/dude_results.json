@@ -1,0 +1,17 @@
+[
+  {
+    "receptor": "vegfr2_4asd",
+    "dude_target": "vgfr2",
+    "n_scored": 1000,
+    "n_missing": 0,
+    "n_actives": 100,
+    "n_decoys": 900,
+    "auc": 0.7464444444444445,
+    "pr_auc": 0.3770284117850722,
+    "pr_baseline": 0.1,
+    "ef1": 8.0,
+    "ef5": 5.4,
+    "ef20": 2.65,
+    "bedroc20": 0.5073966186416744
+  }
+]

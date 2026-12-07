@@ -265,3 +265,106 @@ def test_verdict_handles_nan():
 def test_cli_knows_the_dude_step():
     from src.cli import STEPS
     assert "dude" in {name for name, _m, _d in STEPS}
+
+
+# ===========================================================================
+# PR-AUC — ข้อเสนอข้อ 7.3 กำหนดไว้คู่กับ ROC-AUC
+# ===========================================================================
+
+def test_pr_auc_is_one_for_perfect_ranking():
+    from src.dude import pr_auc
+    scores, labels = perfect()
+    assert pr_auc(scores, labels) == pytest.approx(1.0)
+
+
+def test_pr_auc_direction_follows_vina():
+    """
+    🔴 ยิ่งติดลบยิ่งดี เหมือน roc_auc — ถ้าลืมกลับเครื่องหมายจะสรุปกลับทิศ
+
+    ต่างจาก ROC-AUC ตรงที่ค่าที่กลับทิศแล้วไม่ใช่ 1 ลบของเดิม
+    จึงตรวจแค่ว่า "แย่กว่าเส้นฐานมาก" ไม่ใช่เทียบกับตัวเลขตายตัว
+    """
+    from src.dude import pr_auc
+    scores, labels = perfect(n_act=50, n_dec=500)
+    baseline = 50 / 550
+
+    assert pr_auc(scores, labels) == pytest.approx(1.0)
+    assert pr_auc([-s for s in scores], labels) < baseline
+
+
+def test_pr_auc_of_random_ranking_is_near_the_prevalence():
+    """
+    เส้นฐานของ PR-AUC คือสัดส่วนสารออกฤทธิ์ ไม่ใช่ 0.5 เหมือน ROC-AUC
+
+    🔴 นี่คือเหตุผลที่ต้องรายงานเส้นฐานคู่กันเสมอ PR-AUC = 0.3 อาจแปลว่า
+    ดีมาก (ถ้าสารออกฤทธิ์มี 10%) หรือแย่กว่าสุ่ม (ถ้ามี 50%)
+    """
+    import random as _r
+    from src.dude import pr_auc
+    rng = _r.Random(0)
+    labels = [1] * 100 + [0] * 900
+    scores = [rng.uniform(-12, -7) for _ in labels]
+    assert pr_auc(scores, labels) == pytest.approx(0.10, abs=0.04)
+
+
+def test_pr_auc_breaks_ties_against_us_like_the_ef_does():
+    """
+    🔴 คะแนนที่เสมอกันต้องนับแบบเข้าข้างตัวเองไม่ได้
+
+    คะแนน Vina ปัดเหลือทศนิยมหนึ่งถึงสองตำแหน่ง ค่าเสมอจึงเกิดบ่อยมาก
+    ถ้าเรียงสารออกฤทธิ์ไว้หน้าสารหลอกเมื่อคะแนนเท่ากัน ตัวเลขจะสวยขึ้น
+    โดยที่ docking ไม่ได้เก่งขึ้นเลย — enrichment_factor เลือกทางที่เสียเปรียบ
+    ตัวเองไว้แล้ว (เรียงด้วย (score, label)) PR-AUC ต้องใช้กติกาเดียวกัน
+
+    ถ้าทุกตัวคะแนนเท่ากันหมด docking ไม่ได้บอกอะไรเลย ค่าที่ได้จึงต้อง
+    ไม่ดีไปกว่ากรณีที่สารออกฤทธิ์อยู่ท้ายแถวทั้งหมด
+    """
+    from src.dude import pr_auc
+    labels = [1] * 10 + [0] * 90
+    all_tied = [-9.0] * 100
+    actives_last = [-7.0] * 10 + [-9.0] * 90
+
+    assert pr_auc(all_tied, labels) == pytest.approx(
+        pr_auc(actives_last, labels))
+
+
+def test_pr_auc_without_both_classes_is_nan():
+    from src.dude import pr_auc
+    assert pr_auc([-9.0, -8.0], [1, 1]) != pr_auc([-9.0, -8.0], [1, 1])
+    assert pr_auc([-9.0, -8.0], [0, 0]) != pr_auc([-9.0, -8.0], [0, 0])
+
+
+def test_pr_auc_is_independent_of_input_order():
+    import random as _r
+    from src.dude import pr_auc
+    scores, labels = perfect(n_act=20, n_dec=180)
+    first = pr_auc(scores, labels)
+
+    pairs = list(zip(scores, labels))
+    _r.Random(7).shuffle(pairs)
+    shuffled_scores = [s for s, _l in pairs]
+    shuffled_labels = [l for _s, l in pairs]
+    assert pr_auc(shuffled_scores, shuffled_labels) == pytest.approx(first)
+
+
+def test_report_includes_every_metric_the_proposal_names():
+    """
+    🔴 ข้อเสนอข้อ 7.3 ประกาศไว้สามค่า: ROC-AUC, PR-AUC และ EF 20%
+
+    รุ่นแรกคำนวณ ROC-AUC, BEDROC, EF 1% และ EF 5% — ขาด PR-AUC กับ EF 20%
+    ซึ่งเป็นสองในสามค่าที่ประกาศไว้ล่วงหน้า การรายงานค่าอื่นแทนค่าที่
+    ประกาศไว้ คือการเปลี่ยนเกณฑ์หลังเห็นผล
+    """
+    from src.dude import format_report
+
+    text = format_report([{
+        "receptor": "vegfr2_4asd", "dude_target": "vgfr2", "n_missing": 0,
+        "n_actives": 100, "n_decoys": 900,
+        "auc": 0.746, "pr_auc": 0.30, "pr_baseline": 0.10,
+        "ef1": 8.0, "ef5": 5.4, "ef20": 2.6, "bedroc20": 0.507,
+    }], skipped=[])
+
+    assert "PR-AUC" in text
+    assert "EF 20%" in text
+    assert "0.300" in text, "ต้องพิมพ์ค่า PR-AUC ออกมาจริง"
+    assert "เส้นฐาน" in text, "PR-AUC อ่านไม่ได้ถ้าไม่มีสัดส่วนสารออกฤทธิ์กำกับ"
