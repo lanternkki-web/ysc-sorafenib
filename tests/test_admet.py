@@ -435,7 +435,7 @@ def test_a_refusal_from_the_server_stops_the_batch_instead_of_saving_nothing():
 
 def test_an_empty_csv_is_reported_not_silently_accepted():
     # โหลดซ้ำแล้วยังว่าง ต้องฟ้อง (4 ครั้งคือจำนวนครั้งที่ลองโหลดไฟล์)
-    fetch = FakeFetch([swiss_page("42")] + [SWISS_HEADER + "\n"] * 4)
+    fetch = FakeFetch([swiss_page("42")] + [SWISS_HEADER + "\n"] * 6)
     with pytest.raises(SetupError) as exc:
         admet.submit_swissadme_batch([mol("A")], fetch, sleep=lambda s: None)
     assert "ว่าง" in str(exc.value)
@@ -748,7 +748,7 @@ def test_molecules_sent_but_not_returned_are_recorded_so_they_are_not_resent(tmp
     only_a = swiss_csv(["A", "CCO", "High", "No", "No", "No", "No", "No",
                         "No", "No", "0.55", "0", "0", "0", "0"])  # ไม่มี B
     # โหลดไฟล์ซ้ำครบทุกครั้งแล้ว B ก็ยังไม่มา จึงเป็นความล้มเหลวจริง
-    fetch = FakeFetch([swiss_page("1")] + [only_a] * 4)
+    fetch = FakeFetch([swiss_page("1")] + [only_a] * 6)
     admet.run_swissadme([mol("A"), mol("B")], cache, fetch, delay=0,
                         sleep=lambda s: None, log=lambda m: None)
     saved = json.loads(cache.read_text(encoding="utf-8"))
@@ -904,7 +904,7 @@ def test_the_best_attempt_is_kept_when_none_is_complete():
                      "No", "0.55", "0", "0", "0", "0"])
     fetch = FakeFetch([one, two, one, one])
     rows = admet.download_swissadme_csv("1", expected=3, fetch=fetch,
-                                        sleep=lambda s: None)
+                                        tries=4, sleep=lambda s: None)
     assert len(rows) == 2
 
 
@@ -980,3 +980,16 @@ def test_the_report_explains_why_the_protox_columns_are_equal():
                             {"A": {"tox_class": "4"}})
     text = admet.format_report(rows, admet.summarise(rows))
     assert "สองคอลัมน์แรกของสี่ธงนั้นจึงเท่ากัน" in text
+
+
+def test_the_wait_between_csv_attempts_is_long_enough_to_matter():
+    """
+    เคยได้ 6 แถวจาก 50 เพราะเซิร์ฟเวอร์ยังเขียนไฟล์ไม่เสร็จ
+
+    ถ้าหน้าผลถูกตัดกลางทาง เราได้เลขโฟลเดอร์มาตั้งแต่ตอนที่เขายังคำนวณไม่จบ
+    การลองซ้ำถี่ ๆ ไม่ช่วยเลย เพราะเขายังทำไม่เสร็จอยู่ดี
+    """
+    import inspect
+    sig = inspect.signature(admet.download_swissadme_csv)
+    assert sig.parameters["pause"].default >= 60
+    assert sig.parameters["tries"].default >= 6
