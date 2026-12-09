@@ -2,26 +2,26 @@
   "n_molecules": 3323,
   "n_derived": 3322,
   "n_selected": 177,
-  "n_with_swissadme": 138,
+  "n_with_swissadme": 3323,
   "n_with_protox": 178,
   "flags_all": {
     "gi_low": {
-      "n_known": 138,
-      "n_flagged": 117,
-      "pct": 84.78260869565217
+      "n_known": 3322,
+      "n_flagged": 2641,
+      "pct": 79.50030102347984
     },
     "pgp_substrate": {
-      "n_known": 138,
-      "n_flagged": 53,
-      "pct": 38.405797101449274
+      "n_known": 3322,
+      "n_flagged": 1000,
+      "pct": 30.102347983142685
     },
     "cyp_many": {
-      "n_known": 138,
-      "n_flagged": 131,
-      "pct": 94.92753623188406
+      "n_known": 3322,
+      "n_flagged": 2889,
+      "pct": 86.96568332329922
     },
     "bioavail_low": {
-      "n_known": 138,
+      "n_known": 3322,
       "n_flagged": 0,
       "pct": 0.0
     },
@@ -48,22 +48,22 @@
   },
   "flags_selected": {
     "gi_low": {
-      "n_known": 14,
-      "n_flagged": 14,
-      "pct": 100.0
+      "n_known": 177,
+      "n_flagged": 174,
+      "pct": 98.30508474576271
     },
     "pgp_substrate": {
-      "n_known": 14,
-      "n_flagged": 12,
-      "pct": 85.71428571428571
+      "n_known": 177,
+      "n_flagged": 88,
+      "pct": 49.717514124293785
     },
     "cyp_many": {
-      "n_known": 14,
-      "n_flagged": 14,
-      "pct": 100.0
+      "n_known": 177,
+      "n_flagged": 154,
+      "pct": 87.00564971751412
     },
     "bioavail_low": {
-      "n_known": 14,
+      "n_known": 177,
       "n_flagged": 0,
       "pct": 0.0
     },
@@ -89,10 +89,10 @@
     }
   },
   "sorafenib": {
-    "gi_low": "",
-    "pgp_substrate": "",
-    "cyp_many": "",
-    "bioavail_low": "",
+    "gi_low": "1",
+    "pgp_substrate": "0",
+    "cyp_many": "1",
+    "bioavail_low": "0",
     "tox_class_high": "0",
     "hepatotoxic": "1",
     "mutagenic": "0",
