@@ -434,7 +434,8 @@ def test_a_refusal_from_the_server_stops_the_batch_instead_of_saving_nothing():
 
 
 def test_an_empty_csv_is_reported_not_silently_accepted():
-    fetch = FakeFetch([swiss_page("42"), SWISS_HEADER + "\n"])
+    # โหลดซ้ำแล้วยังว่าง ต้องฟ้อง (4 ครั้งคือจำนวนครั้งที่ลองโหลดไฟล์)
+    fetch = FakeFetch([swiss_page("42")] + [SWISS_HEADER + "\n"] * 4)
     with pytest.raises(SetupError) as exc:
         admet.submit_swissadme_batch([mol("A")], fetch, sleep=lambda s: None)
     assert "ว่าง" in str(exc.value)
@@ -744,11 +745,10 @@ def test_molecules_sent_but_not_returned_are_recorded_so_they_are_not_resent(tmp
     แล้วก็ไม่ได้กลับอีก วนอย่างนี้ตลอดไป = รบกวนเซิร์ฟเวอร์เขาฟรี ๆ ทุกครั้ง
     """
     cache = tmp_path / "swiss.json"
-    fetch = FakeFetch([
-        swiss_page("1"),
-        swiss_csv(["A", "CCO", "High", "No", "No", "No", "No", "No", "No",
-                   "No", "0.55", "0", "0", "0", "0"]),       # ไม่มี B
-    ])
+    only_a = swiss_csv(["A", "CCO", "High", "No", "No", "No", "No", "No",
+                        "No", "No", "0.55", "0", "0", "0", "0"])  # ไม่มี B
+    # โหลดไฟล์ซ้ำครบทุกครั้งแล้ว B ก็ยังไม่มา จึงเป็นความล้มเหลวจริง
+    fetch = FakeFetch([swiss_page("1")] + [only_a] * 4)
     admet.run_swissadme([mol("A"), mol("B")], cache, fetch, delay=0,
                         sleep=lambda s: None, log=lambda m: None)
     saved = json.loads(cache.read_text(encoding="utf-8"))
@@ -858,3 +858,125 @@ def test_a_batch_bigger_than_the_site_allows_is_refused():
 def test_a_smaller_batch_size_is_allowed_for_flaky_connections():
     groups = admet.batches([mol("m%d" % i) for i in range(120)], 50)
     assert [len(g) for g in groups] == [50, 50, 20]
+
+
+# ---------------------------------------------------------------------------
+# 🔴 แถวที่หายเพราะเน็ต ไม่ใช่เพราะเคมี
+# ---------------------------------------------------------------------------
+
+def test_a_short_csv_is_downloaded_again_before_giving_up():
+    """
+    ชุดละ 50 ตัวเคยได้กลับมา 33 ตัว เพราะสายหลุดตอนโหลดไฟล์
+
+    ไม่ใช่เพราะ SwissADME คำนวณ 17 ตัวนั้นไม่สำเร็จ ไฟล์นี้เป็นไฟล์นิ่ง
+    บนเซิร์ฟเวอร์เขาแล้ว การโหลดซ้ำแทบไม่กินแรงเขา ต่างจากการส่งใหม่
+    ซึ่งทำให้เขาต้องคำนวณทั้งชุดอีกรอบ
+    """
+    short = swiss_csv(["A", "CCO", "High", "No", "No", "No", "No", "No", "No",
+                       "No", "0.55", "0", "0", "0", "0"])
+    full = swiss_csv(["A", "CCO", "High", "No", "No", "No", "No", "No", "No",
+                      "No", "0.55", "0", "0", "0", "0"],
+                     ["B", "CCC", "Low", "No", "No", "No", "No", "No", "No",
+                      "No", "0.55", "0", "0", "0", "0"])
+    fetch = FakeFetch([short, full])
+    rows = admet.download_swissadme_csv("1", expected=2, fetch=fetch,
+                                        sleep=lambda s: None)
+    assert [r["ligand_id"] for r in rows] == ["A", "B"]
+    assert len(fetch.calls) == 2
+
+
+def test_a_complete_csv_is_not_downloaded_twice():
+    full = swiss_csv(["A", "CCO", "High", "No", "No", "No", "No", "No", "No",
+                      "No", "0.55", "0", "0", "0", "0"])
+    fetch = FakeFetch([full])
+    admet.download_swissadme_csv("1", expected=1, fetch=fetch,
+                                 sleep=lambda s: None)
+    assert len(fetch.calls) == 1
+
+
+def test_the_best_attempt_is_kept_when_none_is_complete():
+    """ได้ไม่ครบทุกครั้ง ก็ต้องเก็บครั้งที่ได้มากที่สุด ไม่ใช่ครั้งสุดท้าย"""
+    one = swiss_csv(["A", "CCO", "High", "No", "No", "No", "No", "No", "No",
+                     "No", "0.55", "0", "0", "0", "0"])
+    two = swiss_csv(["A", "CCO", "High", "No", "No", "No", "No", "No", "No",
+                     "No", "0.55", "0", "0", "0", "0"],
+                    ["B", "CCC", "Low", "No", "No", "No", "No", "No", "No",
+                     "No", "0.55", "0", "0", "0", "0"])
+    fetch = FakeFetch([one, two, one, one])
+    rows = admet.download_swissadme_csv("1", expected=3, fetch=fetch,
+                                        sleep=lambda s: None)
+    assert len(rows) == 2
+
+
+def test_retry_failed_sends_the_recorded_failures_again(tmp_path):
+    """
+    โมเลกุลที่บันทึกว่าล้มเหลวต้องมีทางส่งใหม่
+
+    ไม่งั้นความล้มเหลวที่เกิดจากเน็ตจะกลายเป็นความล้มเหลวถาวร
+    แล้วรายงานจะบอกว่าโมเลกุลพวกนั้น "คำนวณไม่สำเร็จ" ซึ่งไม่จริง
+    """
+    cache = tmp_path / "swiss.json"
+    cache.write_text(json.dumps({
+        "A": swiss_row(),
+        "B": {"ligand_id": "B", "error": "SwissADME ไม่คืนผลของโมเลกุลนี้"},
+    }), encoding="utf-8")
+    fetch = FakeFetch([swiss_page("1"),
+                       swiss_csv(["B", "CCC", "Low", "No", "No", "No", "No",
+                                  "No", "No", "No", "0.55", "0", "0", "0", "0"])])
+    admet.run_swissadme([mol("A"), mol("B", "CCC")], cache, fetch, delay=0,
+                        retry_failed=True, sleep=lambda s: None,
+                        log=lambda m: None)
+    saved = json.loads(cache.read_text(encoding="utf-8"))
+    assert saved["B"]["GI absorption"] == "Low"
+    assert "error" not in saved["B"]
+    assert fetch.calls[0][1]["smiles"] == "CCC B"      # ส่งแค่ B ไม่ส่ง A
+
+
+def test_without_the_flag_recorded_failures_are_left_alone(tmp_path):
+    cache = tmp_path / "swiss.json"
+    cache.write_text(json.dumps({
+        "B": {"ligand_id": "B", "error": "ไม่คืนผล"}}), encoding="utf-8")
+    fetch = FakeFetch([])
+    admet.run_swissadme([mol("B")], cache, fetch, delay=0,
+                        sleep=lambda s: None, log=lambda m: None)
+    assert fetch.calls == []
+
+
+# ---------------------------------------------------------------------------
+# 🔴 ตัวเทียบต้องมาก่อน ไม่ใช่มาท้ายสุด
+# ---------------------------------------------------------------------------
+
+class FakeArgs:
+    def __init__(self, library, ranking):
+        self.library = str(library)
+        self.ranking = str(ranking)
+        self.references = []
+
+
+def test_sorafenib_is_submitted_first_not_last(tmp_path):
+    """
+    ถ้าซอราเฟนิบอยู่ชุดที่ 67 ของ 67 แล้วงานตายกลางทาง
+
+    เราจะมีผลของอนุพันธ์เป็นพัน ๆ ตัวแต่ไม่มีตัวเทียบเลยสักตัว
+    แล้วตัวเลขทั้งหมดจะตีความไม่ได้ว่าแย่กว่ายาที่ใช้จริงหรือไม่
+    """
+    lib = tmp_path / "lib.csv"
+    write_library(lib, [
+        {"ligand_id": "A", "smiles": "CCO", "inchikey": "K1", "passed": "True"},
+        {"ligand_id": "B", "smiles": "CCC", "inchikey": "K2", "passed": "True"},
+    ])
+    got = admet.collect_molecules(FakeArgs(lib, tmp_path / "none.csv"))
+    assert got[0].ligand_id == admet.SORAFENIB_ID
+    assert [m.ligand_id for m in got[1:]] == ["A", "B"]
+
+
+def test_the_report_explains_why_the_protox_columns_are_equal():
+    """
+    ProTox ส่งไปเฉพาะกลุ่มที่เลือก สองคอลัมน์ของธง ProTox จึงเท่ากัน
+
+    คนอ่านอาจเข้าใจว่าทั้งคลังมีแค่ 177 ตัว รายงานต้องบอกเอง
+    """
+    rows = admet.merge_rows([mol("A", selected=True)], {},
+                            {"A": {"tox_class": "4"}})
+    text = admet.format_report(rows, admet.summarise(rows))
+    assert "สองคอลัมน์แรกของสี่ธงนั้นจึงเท่ากัน" in text

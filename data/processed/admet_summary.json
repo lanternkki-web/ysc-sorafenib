@@ -1,0 +1,102 @@
+{
+  "n_molecules": 3323,
+  "n_derived": 3322,
+  "n_selected": 177,
+  "n_with_swissadme": 138,
+  "n_with_protox": 178,
+  "flags_all": {
+    "gi_low": {
+      "n_known": 138,
+      "n_flagged": 117,
+      "pct": 84.78260869565217
+    },
+    "pgp_substrate": {
+      "n_known": 138,
+      "n_flagged": 53,
+      "pct": 38.405797101449274
+    },
+    "cyp_many": {
+      "n_known": 138,
+      "n_flagged": 131,
+      "pct": 94.92753623188406
+    },
+    "bioavail_low": {
+      "n_known": 138,
+      "n_flagged": 0,
+      "pct": 0.0
+    },
+    "tox_class_high": {
+      "n_known": 177,
+      "n_flagged": 9,
+      "pct": 5.084745762711864
+    },
+    "hepatotoxic": {
+      "n_known": 177,
+      "n_flagged": 39,
+      "pct": 22.033898305084747
+    },
+    "mutagenic": {
+      "n_known": 177,
+      "n_flagged": 0,
+      "pct": 0.0
+    },
+    "carcinogenic": {
+      "n_known": 177,
+      "n_flagged": 0,
+      "pct": 0.0
+    }
+  },
+  "flags_selected": {
+    "gi_low": {
+      "n_known": 14,
+      "n_flagged": 14,
+      "pct": 100.0
+    },
+    "pgp_substrate": {
+      "n_known": 14,
+      "n_flagged": 12,
+      "pct": 85.71428571428571
+    },
+    "cyp_many": {
+      "n_known": 14,
+      "n_flagged": 14,
+      "pct": 100.0
+    },
+    "bioavail_low": {
+      "n_known": 14,
+      "n_flagged": 0,
+      "pct": 0.0
+    },
+    "tox_class_high": {
+      "n_known": 177,
+      "n_flagged": 9,
+      "pct": 5.084745762711864
+    },
+    "hepatotoxic": {
+      "n_known": 177,
+      "n_flagged": 39,
+      "pct": 22.033898305084747
+    },
+    "mutagenic": {
+      "n_known": 177,
+      "n_flagged": 0,
+      "pct": 0.0
+    },
+    "carcinogenic": {
+      "n_known": 177,
+      "n_flagged": 0,
+      "pct": 0.0
+    }
+  },
+  "sorafenib": {
+    "gi_low": "",
+    "pgp_substrate": "",
+    "cyp_many": "",
+    "bioavail_low": "",
+    "tox_class_high": "0",
+    "hepatotoxic": "1",
+    "mutagenic": "0",
+    "carcinogenic": "0"
+  },
+  "sorafenib_found": true
+}

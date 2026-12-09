@@ -534,6 +534,38 @@ def fetch_with_retry(fetch: Fetch, url: str, data: dict[str, str] | None,
 # ส่วนที่ 7 : การส่งงานจริง — เก็บผลดิบลงดิสก์ทุกชุด
 # ===========================================================================
 
+def download_swissadme_csv(result_id: str, expected: int, fetch: Fetch,
+                           tries: int = 4,
+                           sleep: Callable[[float], None] = time.sleep,
+                           pause: float = 10.0) -> list[dict[str, str]]:
+    """
+    ดาวน์โหลดไฟล์ CSV ของชุดหนึ่ง และโหลดซ้ำถ้าได้แถวไม่ครบ
+
+    🔴 ทำไมต้องโหลดซ้ำ ไม่ใช่สรุปว่าโมเลกุลที่ขาดไปคำนวณไม่สำเร็จ
+    ---------------------------------------------------------------------
+    ชุดละ 50 ตัวได้กลับมา 33 ตัวครั้งหนึ่ง สาเหตุคือสายหลุดกลางทางตอน
+    โหลดไฟล์ ไม่ใช่ SwissADME คำนวณ 17 ตัวนั้นไม่สำเร็จ ถ้าสรุปผิดเป็น
+    "คำนวณไม่สำเร็จ" โมเลกุล 17 ตัวนั้นจะถูกบันทึกว่าล้มเหลวถาวร
+    แล้วจะไม่มีใครรู้ว่าหายไปเพราะเน็ต ไม่ใช่เพราะเคมี
+
+    ไฟล์นี้เป็นไฟล์นิ่งบนเซิร์ฟเวอร์เขาแล้ว (เขาคำนวณเสร็จไปแล้ว)
+    การโหลดซ้ำจึงแทบไม่กินแรงเครื่องเขาเลย ต่างจากการส่งโมเลกุลไปใหม่
+    ซึ่งทำให้เขาต้องคำนวณทั้งชุดอีกรอบ
+    """
+    url = SWISSADME_RESULT.format(result_id)
+    best: list[dict[str, str]] = []
+    for attempt in range(1, tries + 1):
+        rows = parse_swissadme_csv(
+            fetch_with_retry(fetch, url, None, sleep=sleep))
+        if len(rows) > len(best):
+            best = rows
+        if len(best) >= expected:
+            return best
+        if attempt < tries:
+            sleep(pause)
+    return best
+
+
 def submit_swissadme_batch(batch: Sequence[Molecule], fetch: Fetch,
                            sleep: Callable[[float], None] = time.sleep
                            ) -> list[dict[str, str]]:
@@ -546,9 +578,7 @@ def submit_swissadme_batch(batch: Sequence[Molecule], fetch: Fetch,
     result_id = swissadme_result_id(html)
     if not result_id:
         raise SetupError("หาเลขโฟลเดอร์ผลลัพธ์ในหน้าตอบกลับของ SwissADME ไม่พบ")
-    text = fetch_with_retry(fetch, SWISSADME_RESULT.format(result_id),
-                            None, sleep=sleep)
-    rows = parse_swissadme_csv(text)
+    rows = download_swissadme_csv(result_id, len(batch), fetch, sleep=sleep)
     if not rows:
         raise SetupError(
             "SwissADME ตอบกลับมาแต่ไฟล์ CSV ว่าง (ชุดนี้ {} ตัว)".format(len(batch)))
@@ -599,6 +629,7 @@ def _save_cache(path: Path, data: Mapping[str, Any]) -> None:
 def run_swissadme(molecules: Sequence[Molecule], cache_path: Path,
                   fetch: Fetch, delay: float = SWISSADME_DELAY,
                   batch_size: int = SWISSADME_BATCH,
+                  retry_failed: bool = False,
                   sleep: Callable[[float], None] = time.sleep,
                   log: Callable[[str], None] = print) -> dict[str, Any]:
     """
@@ -608,6 +639,13 @@ def run_swissadme(molecules: Sequence[Molecule], cache_path: Path,
     งานที่ส่งไปแล้วต้องไม่หาย ไม่งั้นจะกลับไปรบกวนเซิร์ฟเวอร์เขาซ้ำ
     """
     cache = _load_cache(cache_path)
+    if retry_failed:
+        failed = [k for k, v in cache.items()
+                  if isinstance(v, Mapping) and v.get("error")]
+        for k in failed:
+            del cache[k]
+        if failed:
+            log("ลบรายการที่เคยล้มเหลว {:,} ตัว เพื่อส่งใหม่".format(len(failed)))
     todo = [m for m in molecules if m.ligand_id not in cache]
     groups = batches(todo, batch_size)
     log("SwissADME: มีผลแล้ว {:,} ตัว เหลือ {:,} ตัว = {} ชุด".format(
@@ -870,6 +908,10 @@ def format_report(rows: Sequence[Mapping[str, Any]],
             name, cell(a), cell(s), sor_text))
         lines.append("    {}".format(label))
     lines.append("")
+    lines.append("สี่ธงล่างมาจาก ProTox ซึ่งส่งไปเฉพาะกลุ่มที่เข้าเงื่อนไข")
+    lines.append("สองคอลัมน์แรกของสี่ธงนั้นจึงเท่ากัน ไม่ใช่ความผิดพลาด")
+    lines.append("— ไม่ได้แปลว่าทั้งคลังมีแค่เท่านั้น (ดู docs/swissadme_protox.md)")
+    lines.append("")
 
     same = [name for name, _ in FLAG_RULES
             if summary.get("sorafenib", {}).get(name) == "1"]
@@ -914,7 +956,12 @@ def collect_molecules(args) -> list[Molecule]:
     molecules = read_library(library)
     molecules = mark_selected(molecules, library, Path(args.ranking))
     refs = read_references([Path(p) for p in (args.references or [])])
-    return molecules + [sorafenib()] + refs
+    # 🔴 ซอราเฟนิบต้องอยู่หน้าสุด ไม่ใช่ท้ายสุด
+    # ------------------------------------------------------------------
+    # ถ้าอยู่ท้ายสุด มันจะอยู่ในชุดที่ 67 ของ 67 แปลว่าถ้างานตายกลางทาง
+    # เราจะมีผลของอนุพันธ์เป็นพัน ๆ ตัวแต่ไม่มีตัวเทียบเลยสักตัว
+    # แล้วตัวเลขทั้งหมดจะตีความไม่ได้ (ดูเหตุผลที่ sorafenib())
+    return [sorafenib()] + list(molecules) + refs
 
 
 def do_paste_files(args) -> int:
@@ -931,7 +978,8 @@ def do_swissadme(args) -> int:
     if args.limit:
         molecules = molecules[:args.limit]
     run_swissadme(molecules, Path(args.swissadme_cache), http_fetch,
-                  delay=args.delay, batch_size=args.batch_size)
+                  delay=args.delay, batch_size=args.batch_size,
+                  retry_failed=args.retry_failed)
     return 0
 
 
@@ -990,6 +1038,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--out-dir", default="data/processed")
     ap.add_argument("--delay", type=float, default=SWISSADME_DELAY,
                     help="หน่วงระหว่างชุดของ SwissADME (วินาที)")
+    ap.add_argument("--retry-failed", action="store_true",
+                    help="ส่งโมเลกุลที่เคยบันทึกว่าล้มเหลวใหม่อีกครั้ง")
     ap.add_argument("--batch-size", type=int, default=SWISSADME_BATCH,
                     help="โมเลกุลต่อชุดของ SwissADME (เว็บกำหนดไม่เกิน {}) "
                          "ลดลงถ้าสายหลุดกลางทางบ่อย เพราะหน้าผลจะเล็กลง"
