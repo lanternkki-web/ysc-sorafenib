@@ -78,6 +78,7 @@ EXTRA_FILES = {
     "ml_benchmark": "ml_benchmark.json",
     "rspi_alpha": "rspi_alpha.json",
     "novelty": "novelty.json",
+    "uncertainty": "uncertainty.json",
 }
 
 
@@ -623,6 +624,31 @@ function cardAlpha(d) {
   return c;
 }
 
+function cardUncertainty(d) {
+  const c = card("งบประมาณความไม่แน่นอน");
+  c.appendChild(el("div", "big",
+    (d.reliability_score * d.reliability_activity).toFixed(2)
+    + " <small>สัดส่วนสัญญาณจริงที่เหลือ (R_x x R_y)</small>"));
+  const budget = (d.sources || []).filter(function (s) {
+    return s.in_budget && s.variance_share !== null; });
+  budget.sort(function (a, b) {
+    return b.variance_share - a.variance_share; });
+  const lines = budget.map(function (s) {
+    return [s.label, (s.variance_share * 100).toFixed(0) + "%"]; });
+  lines.push(["rho ที่วัดได้", d.rho_observed.toFixed(3)
+    + " [" + d.rho_observed_lo.toFixed(3)
+    + ", " + d.rho_observed_hi.toFixed(3) + "]"]);
+  lines.push(["rho ถ้าวัดแม่นสมบูรณ์ (ประมาณ)", d.rho_true.toFixed(3)]);
+  if (d.n_public_ceiling) {
+    lines.push(["เพดานข้อมูลสาธารณะ", d.n_public_ceiling + " สาร"]);
+  }
+  c.appendChild(rows(lines));
+  c.appendChild(el("div", "warn",
+    "rho ที่แก้การกดแล้วเป็นค่าประมาณที่ยังคร่อมศูนย์ "
+    + "ผลการทดสอบสมมติฐาน 3.1 ยังไม่มีนัยสำคัญตามเดิม"));
+  return c;
+}
+
 function cardNovelty(d) {
   const c = card("ความใหม่เทียบ ChEMBL");
   c.appendChild(el("div", "big",
@@ -647,6 +673,7 @@ function cardBuilders() {
     ["ml_benchmark", cardMl],
     ["rspi_alpha", cardAlpha],
     ["novelty", cardNovelty],
+    ["uncertainty", cardUncertainty],
   ];
 }
 
