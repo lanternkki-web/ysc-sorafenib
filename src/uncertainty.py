@@ -396,6 +396,10 @@ def build_budget(
         rest = [o for o in in_budget if o.name != s.name]
         rc = math.sqrt(sum(o.sigma_craf ** 2 for o in rest))
         rv = math.sqrt(sum(o.sigma_vegfr2 ** 2 for o in rest))
+        # seed เดียวกันทุกสถานการณ์โดยเจตนา (common random numbers)
+        # เพื่อให้ผลต่างระหว่างสถานการณ์มาจาก sigma ที่ตัดออก ไม่ใช่จาก
+        # การสุ่มคนละชุด — ค่าสัมบูรณ์ของแต่ละแถวจึงยังมีความคลาดเคลื่อน
+        # ของ Monte Carlo อยู่ แต่การเปรียบเทียบระหว่างแถวเชื่อถือได้กว่า
         r_x = simulate_rspi_reliability(scores, rc, rv, rounds, seed + 200)
         b.scenarios.append(scenario(
             "ถ้าตัด {} ออก".format(s.label), r_x, b.reliability_activity))
@@ -544,6 +548,44 @@ class ConfounderRow:
         return self.lo == self.lo and self.lo * self.hi > 0
 
 
+def _split_rows(
+    rows: Sequence[tuple[float, ...]],
+) -> tuple[list[list[float]], list[float], list[float]]:
+    """แยกแถว (x..., y, heavy_atoms) ออกเป็นคอลัมน์"""
+    ha = [r[-1] for r in rows]
+    ys = [r[-2] for r in rows]
+    cols = [list(col) for col in zip(*[r[:-2] for r in rows])]
+    return cols, ys, ha
+
+
+def _combine(cols: Sequence[Sequence[float]]) -> list[float]:
+    """คอลัมน์เดียวใช้ตรง ๆ สองคอลัมน์คือผลต่าง (RSPI)"""
+    if len(cols) == 1:
+        return list(cols[0])
+    return [a - b for a, b in zip(cols[0], cols[1])]
+
+
+def _spearman_rows(rows: Sequence[tuple[float, ...]]) -> float:
+    from .evaluate import spearman
+
+    cols, ys, _ = _split_rows(rows)
+    return spearman(list(zip(_combine(cols), ys)))
+
+
+def _spearman_rows_size_corrected(rows: Sequence[tuple[float, ...]]) -> float:
+    """
+    หักขนาดโมเลกุลออก *ภายใน* แต่ละรอบ bootstrap
+
+    🔴 ถ้าหัก residual ครั้งเดียวข้างนอกแล้วค่อยสุ่ม ความไม่แน่นอนของ
+    การ fit เส้นถดถอยจะหายไปจากช่วงความเชื่อมั่น ทำให้ช่วงแคบเกินจริง
+    """
+    from .evaluate import spearman
+
+    cols, ys, ha = _split_rows(rows)
+    resid = [residualise(col, ha) for col in cols]
+    return spearman(list(zip(_combine(resid), ys)))
+
+
 def analyse_size_confounder(
     percentile_craf: Sequence[float],
     percentile_vegfr2: Sequence[float],
@@ -566,29 +608,27 @@ def analyse_size_confounder(
     from .evaluate import bootstrap_ci, spearman
 
     delta = [a - b for a, b in zip(pic50_craf, pic50_vegfr2)]
-    rspi = [a - b for a, b in zip(percentile_craf, percentile_vegfr2)]
     ha = list(heavy_atoms)
-
-    pc_r = residualise(percentile_craf, ha)
-    pv_r = residualise(percentile_vegfr2, ha)
-    rspi_r = [a - b for a, b in zip(pc_r, pv_r)]
 
     specs = [
         ("craf_on_target", "เปอร์เซ็นไทล์ C-RAF ↔ pIC50(C-RAF)",
-         percentile_craf, pic50_craf, pc_r),
+         (percentile_craf,), pic50_craf),
         ("vegfr2_on_target", "เปอร์เซ็นไทล์ VEGFR2 ↔ pIC50(VEGFR2)",
-         percentile_vegfr2, pic50_vegfr2, pv_r),
+         (percentile_vegfr2,), pic50_vegfr2),
         ("craf_cross_talk", "เปอร์เซ็นไทล์ C-RAF ↔ pIC50(VEGFR2) [ข้ามเป้า]",
-         percentile_craf, pic50_vegfr2, pc_r),
+         (percentile_craf,), pic50_vegfr2),
         ("vegfr2_cross_talk", "เปอร์เซ็นไทล์ VEGFR2 ↔ pIC50(C-RAF) [ข้ามเป้า]",
-         percentile_vegfr2, pic50_craf, pv_r),
-        ("rspi_vs_delta", "RSPI ↔ ΔpIC50", rspi, delta, rspi_r),
+         (percentile_vegfr2,), pic50_craf),
+        ("rspi_vs_delta", "RSPI ↔ ΔpIC50",
+         (percentile_craf, percentile_vegfr2), delta),
     ]
 
     out: list[ConfounderRow] = []
-    for i, (name, label, x, y, x_resid) in enumerate(specs):
-        raw = bootstrap_ci(list(zip(x, y)), spearman, rounds, seed + i)
-        adj = bootstrap_ci(list(zip(x_resid, y)), spearman, rounds,
+    for i, (name, label, x_cols, y) in enumerate(specs):
+        rows = [tuple(col[j] for col in x_cols) + (y[j], ha[j])
+                for j in range(len(y))]
+        raw = bootstrap_ci(rows, _spearman_rows, rounds, seed + i)
+        adj = bootstrap_ci(rows, _spearman_rows_size_corrected, rounds,
                            seed + 50 + i)
         out.append(ConfounderRow(
             name=name, label=label,

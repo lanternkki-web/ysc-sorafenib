@@ -987,7 +987,8 @@ def fig_power(ctx: Mapping[str, Path]):
     """
     กำลังการทดสอบเทียบจำนวนสาร — ทั้งที่วัดได้จริงและถ้าวัดได้แม่นสมบูรณ์
 
-    🔴 เส้นตั้งที่ n = 48 คือเพดานของข้อมูลสาธารณะ ไม่ใช่ตัวเลือกของเรา
+    🔴 เส้นตั้งคือเพดานของข้อมูลสาธารณะ (n_public_ceiling จาก uncertainty.json)
+    ไม่ใช่ตัวเลือกของเรา และไม่ใช่เลขที่พิมพ์ลงในโค้ด
     """
     import math
 
@@ -1016,7 +1017,11 @@ def fig_power(ctx: Mapping[str, Path]):
     ax.axhline(0.80, color="black", lw=0.9, ls=":")
     ax.text(395, 0.815, "80% power", ha="right", fontsize=8)
 
-    ceiling = int(data.get("n_public_ceiling") or 48)
+    ceiling = int(data.get("n_public_ceiling") or 0)
+    if not ceiling:
+        raise MissingData(
+            "uncertainty.json ไม่มี n_public_ceiling — เลขเพดานข้อมูลสาธารณะ "
+            "ต้องมาจากการนับไฟล์ ETL ไม่ใช่พิมพ์ลงในโค้ด")
     ax.axvspan(ceiling, 400, color=COLOR_MUTED, alpha=0.18, lw=0)
     ax.axvline(ceiling, color=COLOR_MUTED, lw=1.4)
     ax.text(ceiling + 6, 0.93,

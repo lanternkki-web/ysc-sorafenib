@@ -160,6 +160,46 @@ def cmd_check(args) -> bool:
 # scratch workspace — กันไม่ให้ไปแตะผลจริง
 # ===========================================================================
 
+#: ไฟล์หมายว่าโฟลเดอร์นี้เป็นของ driver จริง ๆ ลบทิ้งได้
+MARKER = ".ysc-scratch"
+
+
+def guard_scratch(scratch: Path) -> Path:
+    """
+    ตรวจว่า --scratch ที่ส่งมา ลบทิ้งได้จริงโดยไม่พาอะไรไปด้วย
+
+    🔴 driver ลบโฟลเดอร์นี้ทิ้งทุกครั้งก่อนสร้างใหม่ ถ้าใครเผลอส่ง
+    --scratch . หรือ --scratch ~ เข้ามา จะลบ repo หรือโฮมไดเรกทอรีทั้งก้อน
+    เครื่องมือที่มีไว้กันข้อมูลหาย ต้องไม่เป็นตัวทำข้อมูลหายเสียเอง
+    """
+    scratch = scratch.expanduser().resolve()
+    if len(scratch.parts) < 3:
+        raise SystemExit("--scratch ตื้นเกินไป: {}".format(scratch))
+    for other in (REPO, Path.home()):
+        try:
+            other = other.resolve()
+        except OSError:
+            continue
+        if scratch == other or other.is_relative_to(scratch):
+            raise SystemExit(
+                "--scratch ชี้ทับ {} ซึ่ง driver จะลบทิ้ง "
+                "เลือกที่อื่น เช่น /tmp/ysc-scratch".format(other))
+    if scratch.exists() and not (scratch / MARKER).exists() \
+            and any(scratch.iterdir()):
+        raise SystemExit(
+            "{} มีไฟล์อยู่แล้วและไม่มีไฟล์หมาย {} "
+            "จึงไม่ลบทิ้ง เลือกโฟลเดอร์ว่างหรือ scratch เดิมของ driver"
+            .format(scratch, MARKER))
+    return scratch
+
+
+def mark_scratch(scratch: Path) -> Path:
+    """สร้างโฟลเดอร์พร้อมไฟล์หมาย เพื่อให้รอบถัดไปลบทิ้งได้"""
+    scratch.mkdir(parents=True, exist_ok=True)
+    (scratch / MARKER).write_text("", encoding="utf-8")
+    return scratch
+
+
 def make_scratch(scratch: Path, vina: str | None) -> Path:
     """
     สร้างสำเนาที่แยกออกมา แล้วคืนตำแหน่ง config ที่ชี้เข้าสำเนานั้น
@@ -168,8 +208,10 @@ def make_scratch(scratch: Path, vina: str | None) -> Path:
     ถ้า agent รันบน db จริงเพื่อ "ลองดู" ผล docking หลายหมื่นงานจะปนเปื้อน
     โดยไม่มีอะไรเตือน และย้อนกลับไม่ได้ถ้าไม่ได้ commit ไว้
     """
+    scratch = guard_scratch(scratch)
     if scratch.exists():
         shutil.rmtree(scratch)
+    mark_scratch(scratch)
     (scratch / "db").mkdir(parents=True)
     shutil.copy2(REPO / "db" / "ysc.sqlite", scratch / "db" / "ysc.sqlite")
     shutil.copytree(REPO / "data" / "processed", scratch / "data" / "processed")
@@ -211,8 +253,7 @@ def cmd_dock_one(args) -> bool:
         say("  ข้าม — ไม่พบ vina", color=YELLOW)
         return True
 
-    scratch = Path(args.scratch)
-    scratch.mkdir(parents=True, exist_ok=True)
+    scratch = mark_scratch(guard_scratch(Path(args.scratch)))
     work = scratch / "dock-one"
     if work.exists():
         shutil.rmtree(work)
@@ -296,27 +337,45 @@ def analysis_steps(scratch: Path) -> list[tuple[str, list[str]]]:
     ]
 
 
-def assert_repo_clean() -> bool:
-    """ตรวจว่าไม่มีไฟล์ผลจริงใน repo เปลี่ยน — ตาข่ายกันพลาดชั้นสุดท้าย"""
+def result_files_dirty() -> set[str] | None:
+    """ไฟล์ผลจริงที่ต่างจาก git ณ ขณะนี้ — None ถ้าถาม git ไม่ได้"""
     rc, out = run(["git", "status", "--porcelain",
                    "data/processed", "db", "figures"], timeout=120)
     if rc != 0:
+        return None
+    return {ln.strip() for ln in out.strip().splitlines() if ln.strip()}
+
+
+def assert_repo_clean(before: set[str] | None = None) -> bool:
+    """
+    ตรวจว่าไม่มีไฟล์ผลจริงใน repo เปลี่ยน — ตาข่ายกันพลาดชั้นสุดท้าย
+
+    เทียบกับสถานะ *ก่อน* รัน ไม่ใช่กับ "สะอาดทั้งหมด" เพราะถ้าผู้ใช้
+    กำลังแก้ไฟล์ผลอยู่ก่อนแล้ว driver ไม่ควรรายงานว่าตัวเองรั่ว
+    """
+    now = result_files_dirty()
+    if now is None:
         say("  ตรวจ git ไม่ได้ ข้ามการตรวจ", color=YELLOW)
         return True
-    dirty = [ln for ln in out.strip().splitlines() if ln.strip()]
+    dirty = sorted(now - (before or set()))
     if dirty:
         say("  🔴 ไฟล์ผลจริงถูกแก้ไข — driver รั่ว", color=RED)
         for ln in dirty[:10]:
             say("     {}".format(ln), color=RED)
         say("     กู้คืนด้วย: git checkout -- data/processed db figures", color=RED)
         return False
+    if before:
+        say("  ไฟล์ผลจริงไม่ถูกแตะ (มี {} ไฟล์ที่ต่างจาก git อยู่ก่อนแล้ว)"
+            .format(len(before)), color=GREEN)
+        return True
     say("  ไฟล์ผลจริงไม่ถูกแตะ", color=GREEN)
     return True
 
 
 def cmd_analysis(args) -> bool:
     say("== ขั้นวิเคราะห์ (บนสำเนา) ==")
-    scratch = Path(args.scratch)
+    scratch = guard_scratch(Path(args.scratch))
+    before = result_files_dirty()          # สถานะก่อนรัน ใช้เป็นฐานเทียบ
     cfg = make_scratch(scratch, find_vina(args.vina))
     say("  สำเนาอยู่ที่ {}".format(scratch), color=DIM)
 
@@ -330,7 +389,7 @@ def cmd_analysis(args) -> bool:
             say("  {:<14} ล้มเหลว".format(name), color=RED)
             print(out[-1800:])
             ok = False
-    return assert_repo_clean() and ok
+    return assert_repo_clean(before) and ok
 
 
 # ===========================================================================
@@ -339,7 +398,7 @@ def cmd_analysis(args) -> bool:
 
 def cmd_figures(args) -> bool:
     say("== รูปและ dashboard ==")
-    scratch = Path(args.scratch)
+    scratch = guard_scratch(Path(args.scratch))
     if not (scratch / "config.yaml").exists():
         make_scratch(scratch, find_vina(args.vina))
     cfg = scratch / "config.yaml"
