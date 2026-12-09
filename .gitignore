@@ -86,3 +86,8 @@ data/raw/dude/
 db/*.bak
 db/*.bak-wal
 db/*.bak-shm
+
+# ไฟล์สำหรับวางในเว็บ SwissADME — สร้างใหม่ได้ด้วย
+#     python -m src.cli admet --paste-files
+# จึงไม่ต้องเก็บใน repo ส่วนผลดิบที่ได้กลับมา (data/raw/admet/) เก็บ
+worklists/admet/
