@@ -636,6 +636,7 @@ def run_swissadme(molecules: Sequence[Molecule], cache_path: Path,
                   fetch: Fetch, delay: float = SWISSADME_DELAY,
                   batch_size: int = SWISSADME_BATCH,
                   retry_failed: bool = False,
+                  max_batches: int = 0,
                   sleep: Callable[[float], None] = time.sleep,
                   log: Callable[[str], None] = print) -> dict[str, Any]:
     """
@@ -678,6 +679,13 @@ def run_swissadme(molecules: Sequence[Molecule], cache_path: Path,
         note = " · ไม่ได้กลับ {} ตัว".format(missing) if missing else ""
         log("  ชุด {}/{}: ส่ง {} ตัว ได้กลับ {} ตัว{} (รวมมีผลแล้ว {:,})".format(
             i, len(groups), len(group), len(got), note, len(cache)))
+        if max_batches and i >= max_batches and i < len(groups):
+            # หยุดเองตามจำนวนชุดที่สั่ง เพื่อให้งานจบก่อนชนเพดานเวลา
+            # ของระบบที่รัน — ถูกตัดกลางชุดแล้วผลชุดนั้นหายเปล่า ๆ
+            log("หยุดตามที่สั่งไว้ {} ชุด · ยังเหลือ {} ชุด "
+                "สั่งคำสั่งเดิมอีกครั้งเพื่อรันต่อ".format(
+                    max_batches, len(groups) - i))
+            break
     return cache
 
 
@@ -985,7 +993,8 @@ def do_swissadme(args) -> int:
         molecules = molecules[:args.limit]
     run_swissadme(molecules, Path(args.swissadme_cache), http_fetch,
                   delay=args.delay, batch_size=args.batch_size,
-                  retry_failed=args.retry_failed)
+                  retry_failed=args.retry_failed,
+                  max_batches=args.max_batches)
     return 0
 
 
@@ -1054,6 +1063,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     help="หน่วงระหว่างโมเลกุลของ ProTox (วินาที)")
     ap.add_argument("--limit", type=int, default=0,
                     help="ส่งแค่กี่ตัวแรก (ใช้ทดลองว่าต่อเว็บได้)")
+    ap.add_argument("--max-batches", type=int, default=0,
+                    help="ทำแค่กี่ชุดแล้วหยุดเอง (0 = ไม่จำกัด) "
+                         "ใช้เมื่อระบบที่รันมีเพดานเวลา "
+                         "ผลที่ได้อยู่ในแคช สั่งซ้ำเพื่อรันต่อ")
     args = ap.parse_args(list(argv) if argv is not None else None)
 
     if not any((args.paste_files, args.swissadme, args.protox, args.report,

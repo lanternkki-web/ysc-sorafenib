@@ -993,3 +993,38 @@ def test_the_wait_between_csv_attempts_is_long_enough_to_matter():
     sig = inspect.signature(admet.download_swissadme_csv)
     assert sig.parameters["pause"].default >= 60
     assert sig.parameters["tries"].default >= 6
+
+
+# ---------------------------------------------------------------------------
+# 🔴 หยุดเองตามจำนวนชุด — เพราะระบบที่รันมีเพดานเวลา
+#    ถูกตัดกลางชุดแล้วผลชุดนั้นหายเปล่า ๆ
+# ---------------------------------------------------------------------------
+
+def test_the_run_stops_itself_after_the_batch_limit(tmp_path):
+    cache = tmp_path / "swiss.json"
+    fetch = FakeFetch([swiss_page("1"),
+                       swiss_csv(["A", "CC", "Low", "No", "No", "No", "No",
+                                  "No", "No", "No", "0.55",
+                                  "0", "0", "0", "0"])])
+    saved = admet.run_swissadme([mol("A"), mol("B", "CCC")], cache, fetch,
+                                delay=0, batch_size=1, max_batches=1,
+                                sleep=lambda s: None, log=lambda m: None)
+    # ชุดที่ 2 ต้องไม่ถูกส่งเลย — ไม่ใช่ส่งแล้วบันทึกว่าล้มเหลว
+    assert len(fetch.calls) == 2                 # ส่งฟอร์ม + โหลด csv ของชุดแรก
+    assert "A" in saved and "B" not in saved
+
+
+def test_the_batch_limit_is_off_by_default(tmp_path):
+    cache = tmp_path / "swiss.json"
+    fetch = FakeFetch([
+        swiss_page("1"),
+        swiss_csv(["A", "CC", "Low", "No", "No", "No", "No", "No", "No", "No",
+                   "0.55", "0", "0", "0", "0"]),
+        swiss_page("2"),
+        swiss_csv(["B", "CCC", "High", "No", "No", "No", "No", "No", "No",
+                   "No", "0.55", "0", "0", "0", "0"]),
+    ])
+    saved = admet.run_swissadme([mol("A"), mol("B", "CCC")], cache, fetch,
+                                delay=0, batch_size=1,
+                                sleep=lambda s: None, log=lambda m: None)
+    assert "A" in saved and "B" in saved
