@@ -824,3 +824,37 @@ def test_the_timeout_is_long_enough_for_a_full_batch():
     งานที่เขาคำนวณไปทิ้งเปล่า แล้วเราต้องส่งไปรบกวนเขาซ้ำตั้งแต่ต้น
     """
     assert admet.HTTP_TIMEOUT >= 3600
+
+
+# ---------------------------------------------------------------------------
+# 🔴 สายหลุดกลางทางหลังเซิร์ฟเวอร์คำนวณเสร็จแล้ว
+# ---------------------------------------------------------------------------
+
+def test_a_truncated_response_is_retried_not_fatal():
+    """
+    IncompleteRead เป็น HTTPException ไม่ใช่ OSError
+
+    ถ้าไม่จับไว้ งานทั้ง 17 ชุดจะตายเพราะสายหลุดครั้งเดียว ซึ่งเกิดได้
+    ง่ายมากเพราะหน้าผลของชุดละ 200 ตัวใหญ่กว่า 1.5 MB
+    """
+    import http.client
+    fetch = FakeFetch([http.client.IncompleteRead(b"partial"), "ok"])
+    got = admet.fetch_with_retry(fetch, "u", None, sleep=lambda s: None)
+    assert got == "ok"
+
+
+def test_a_batch_bigger_than_the_site_allows_is_refused():
+    """
+    SwissADME FAQ: "Do NOT exceed 200 entries per list"
+
+    ถ้าใครตั้ง --batch-size 500 เพื่อให้เร็วขึ้น ต้องฟ้อง ไม่ใช่ส่งไปแล้ว
+    ให้เซิร์ฟเวอร์เขาปฏิเสธหรือคำนวณผิด
+    """
+    with pytest.raises(SetupError) as exc:
+        admet.batches([mol("a")], admet.SWISSADME_BATCH + 1)
+    assert "200" in str(exc.value)
+
+
+def test_a_smaller_batch_size_is_allowed_for_flaky_connections():
+    groups = admet.batches([mol("m%d" % i) for i in range(120)], 50)
+    assert [len(g) for g in groups] == [50, 50, 20]

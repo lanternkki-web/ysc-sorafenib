@@ -2653,5 +2653,635 @@
   },
   "similarity_pct": "44.17",
   "tox_class": "4"
+ },
+ "SOR00914": {
+  "accuracy_pct": "54.26",
+  "ld50_mg_per_kg": "500",
+  "ligand_id": "SOR00914",
+  "models": {
+   "carcino": {
+    "prediction": "Inactive",
+    "probability": "0.5085"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.799"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.5301666666666667"
+   },
+   "dili": {
+    "prediction": "Inactive",
+    "probability": "0.5325"
+   },
+   "immuno": {
+    "prediction": "Inactive",
+    "probability": "0.6179024157443901"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.5918333333333332"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.551"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.847"
+   },
+   "respi": {
+    "prediction": "Active",
+    "probability": "0.835"
+   }
+  },
+  "similarity_pct": "48.02",
+  "tox_class": "4"
+ },
+ "SOR00921": {
+  "accuracy_pct": "67.38",
+  "ld50_mg_per_kg": "1000",
+  "ligand_id": "SOR00921",
+  "models": {
+   "carcino": {
+    "prediction": "Inactive",
+    "probability": "0.5967749999999999"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.862"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.6480499999999999"
+   },
+   "dili": {
+    "prediction": "Inactive",
+    "probability": "0.6273"
+   },
+   "immuno": {
+    "prediction": "Inactive",
+    "probability": "0.8281043032437726"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.60775"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.727"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.91"
+   },
+   "respi": {
+    "prediction": "Active",
+    "probability": "0.87"
+   }
+  },
+  "similarity_pct": "54.91",
+  "tox_class": "4"
+ },
+ "SOR00937": {
+  "accuracy_pct": "67.38",
+  "ld50_mg_per_kg": "866",
+  "ligand_id": "SOR00937",
+  "models": {
+   "carcino": {
+    "prediction": "Inactive",
+    "probability": "0.5875083333333333"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.8575"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.5802166666666665"
+   },
+   "dili": {
+    "prediction": "Active",
+    "probability": "0.649"
+   },
+   "immuno": {
+    "prediction": "Active",
+    "probability": "0.9887493606140353"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.5718904761904762"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.801"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.825"
+   },
+   "respi": {
+    "prediction": "Active",
+    "probability": "0.69225"
+   }
+  },
+  "similarity_pct": "53.59",
+  "tox_class": "4"
+ },
+ "SOR00938": {
+  "accuracy_pct": "67.38",
+  "ld50_mg_per_kg": "1000",
+  "ligand_id": "SOR00938",
+  "models": {
+   "carcino": {
+    "prediction": "Inactive",
+    "probability": "0.5487083333333332"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.9175"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.5491598845598845"
+   },
+   "dili": {
+    "prediction": "Active",
+    "probability": "0.609"
+   },
+   "immuno": {
+    "prediction": "Inactive",
+    "probability": "0.5904761404803992"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.6033583333333333"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.768"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.881"
+   },
+   "respi": {
+    "prediction": "Active",
+    "probability": "0.581"
+   }
+  },
+  "similarity_pct": "51.56",
+  "tox_class": "4"
+ },
+ "SOR00946": {
+  "accuracy_pct": "67.38",
+  "ld50_mg_per_kg": "900",
+  "ligand_id": "SOR00946",
+  "models": {
+   "carcino": {
+    "prediction": "Active",
+    "probability": "0.5289333333333334"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.7775"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.5583471139971139"
+   },
+   "dili": {
+    "prediction": "Active",
+    "probability": "0.642"
+   },
+   "immuno": {
+    "prediction": "Active",
+    "probability": "0.9556814170232018"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.5528333333333333"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.651"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.759"
+   },
+   "respi": {
+    "prediction": "Inactive",
+    "probability": "0.535"
+   }
+  },
+  "similarity_pct": "52.23",
+  "tox_class": "4"
+ },
+ "SOR00950": {
+  "accuracy_pct": "54.26",
+  "ld50_mg_per_kg": "500",
+  "ligand_id": "SOR00950",
+  "models": {
+   "carcino": {
+    "prediction": "Active",
+    "probability": "0.546"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.904"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.5754209956709957"
+   },
+   "dili": {
+    "prediction": "Active",
+    "probability": "0.546"
+   },
+   "immuno": {
+    "prediction": "Active",
+    "probability": "0.5108910605311513"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.6225"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.671"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.892"
+   },
+   "respi": {
+    "prediction": "Active",
+    "probability": "0.665"
+   }
+  },
+  "similarity_pct": "43.86",
+  "tox_class": "4"
+ },
+ "SOR01016": {
+  "accuracy_pct": "54.26",
+  "ld50_mg_per_kg": "1000",
+  "ligand_id": "SOR01016",
+  "models": {
+   "carcino": {
+    "prediction": "Inactive",
+    "probability": "0.5715"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.846"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.5679916666666666"
+   },
+   "dili": {
+    "prediction": "Active",
+    "probability": "0.7188333333333332"
+   },
+   "immuno": {
+    "prediction": "Inactive",
+    "probability": "0.8776618436161707"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.5933833333333334"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.563"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.904"
+   },
+   "respi": {
+    "prediction": "Inactive",
+    "probability": "0.5866666666666668"
+   }
+  },
+  "similarity_pct": "47.35",
+  "tox_class": "4"
+ },
+ "SOR01066": {
+  "accuracy_pct": "67.38",
+  "ld50_mg_per_kg": "1000",
+  "ligand_id": "SOR01066",
+  "models": {
+   "carcino": {
+    "prediction": "Active",
+    "probability": "0.5334333333333334"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.8105"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.5833549422799424"
+   },
+   "dili": {
+    "prediction": "Active",
+    "probability": "0.649"
+   },
+   "immuno": {
+    "prediction": "Inactive",
+    "probability": "0.796516935200169"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.6581666666666668"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.588"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.775"
+   },
+   "respi": {
+    "prediction": "Active",
+    "probability": "0.512"
+   }
+  },
+  "similarity_pct": "59.74",
+  "tox_class": "4"
+ },
+ "SOR01092": {
+  "accuracy_pct": "67.38",
+  "ld50_mg_per_kg": "1600",
+  "ligand_id": "SOR01092",
+  "models": {
+   "carcino": {
+    "prediction": "Inactive",
+    "probability": "0.528375"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.906"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.6537166666666666"
+   },
+   "dili": {
+    "prediction": "Inactive",
+    "probability": "0.5193"
+   },
+   "immuno": {
+    "prediction": "Active",
+    "probability": "0.6172020978032762"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.5420833333333333"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.762"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.928"
+   },
+   "respi": {
+    "prediction": "Active",
+    "probability": "0.77"
+   }
+  },
+  "similarity_pct": "57.95",
+  "tox_class": "4"
+ },
+ "SOR01134": {
+  "accuracy_pct": "67.38",
+  "ld50_mg_per_kg": "3160",
+  "ligand_id": "SOR01134",
+  "models": {
+   "carcino": {
+    "prediction": "Inactive",
+    "probability": "0.5855083333333333"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.725"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.6978000000000001"
+   },
+   "dili": {
+    "prediction": "Inactive",
+    "probability": "0.646"
+   },
+   "immuno": {
+    "prediction": "Inactive",
+    "probability": "0.6951805202744893"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.683"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.622"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.68"
+   },
+   "respi": {
+    "prediction": "Active",
+    "probability": "0.683"
+   }
+  },
+  "similarity_pct": "57.7",
+  "tox_class": "5"
+ },
+ "SOR01137": {
+  "accuracy_pct": "67.38",
+  "ld50_mg_per_kg": "866",
+  "ligand_id": "SOR01137",
+  "models": {
+   "carcino": {
+    "prediction": "Inactive",
+    "probability": "0.6725083333333334"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.7429166666666668"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.6719101731601731"
+   },
+   "dili": {
+    "prediction": "Inactive",
+    "probability": "0.564"
+   },
+   "immuno": {
+    "prediction": "Inactive",
+    "probability": "0.9931480410200424"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.744"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.639"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.651"
+   },
+   "respi": {
+    "prediction": "Active",
+    "probability": "0.518"
+   }
+  },
+  "similarity_pct": "58.72",
+  "tox_class": "4"
+ },
+ "SOR01139": {
+  "accuracy_pct": "68.07",
+  "ld50_mg_per_kg": "625",
+  "ligand_id": "SOR01139",
+  "models": {
+   "carcino": {
+    "prediction": "Inactive",
+    "probability": "0.6630916666666666"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.6336666666666667"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.6972923160173159"
+   },
+   "dili": {
+    "prediction": "Inactive",
+    "probability": "0.71875"
+   },
+   "immuno": {
+    "prediction": "Inactive",
+    "probability": "0.9269915560888264"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.71375"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.645"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.717"
+   },
+   "respi": {
+    "prediction": "Active",
+    "probability": "0.694"
+   }
+  },
+  "similarity_pct": "64.55",
+  "tox_class": "4"
+ },
+ "SOR01143": {
+  "accuracy_pct": "67.38",
+  "ld50_mg_per_kg": "900",
+  "ligand_id": "SOR01143",
+  "models": {
+   "carcino": {
+    "prediction": "Inactive",
+    "probability": "0.6181083333333333"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.7618333333333333"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.658502777777778"
+   },
+   "dili": {
+    "prediction": "Active",
+    "probability": "0.5346666666666667"
+   },
+   "immuno": {
+    "prediction": "Inactive",
+    "probability": "0.9284719793786887"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.7322666666666666"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.629"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.634"
+   },
+   "respi": {
+    "prediction": "Active",
+    "probability": "0.508"
+   }
+  },
+  "similarity_pct": "53.96",
+  "tox_class": "4"
+ },
+ "SOR01153": {
+  "accuracy_pct": "54.26",
+  "ld50_mg_per_kg": "335",
+  "ligand_id": "SOR01153",
+  "models": {
+   "carcino": {
+    "prediction": "Inactive",
+    "probability": "0.503275"
+   },
+   "cardio": {
+    "prediction": "Inactive",
+    "probability": "0.8846666666666666"
+   },
+   "cyto": {
+    "prediction": "Inactive",
+    "probability": "0.7139333333333334"
+   },
+   "dili": {
+    "prediction": "Active",
+    "probability": "0.5995833333333332"
+   },
+   "immuno": {
+    "prediction": "Inactive",
+    "probability": "0.8645195452235881"
+   },
+   "mutagen": {
+    "prediction": "Inactive",
+    "probability": "0.7723"
+   },
+   "nephro": {
+    "prediction": "Inactive",
+    "probability": "0.661"
+   },
+   "neuro": {
+    "prediction": "Active",
+    "probability": "0.588"
+   },
+   "respi": {
+    "prediction": "Active",
+    "probability": "0.667"
+   }
+  },
+  "similarity_pct": "43.38",
+  "tox_class": "4"
  }
 }

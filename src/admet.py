@@ -57,6 +57,7 @@ import json
 import re
 import sys
 import time
+import http.client
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -231,6 +232,10 @@ def batches(molecules: Sequence[Molecule],
     """แบ่งเป็นชุดละไม่เกิน size ตัว"""
     if size < 1:
         raise ValueError("ขนาดชุดต้องเป็นจำนวนเต็มบวก")
+    if size > SWISSADME_BATCH:
+        raise SetupError(
+            "SwissADME กำหนดไม่เกิน {} ตัวต่อชุด (ขอมา {})".format(
+                SWISSADME_BATCH, size))
     return [list(molecules[i:i + size]) for i in range(0, len(molecules), size)]
 
 
@@ -479,7 +484,19 @@ def http_fetch(url: str, data: dict[str, str] | None = None,
         headers={"User-Agent": "ysc-sorafenib/1.0 "
                                "(+https://github.com/lanternkki-web/ysc-sorafenib)"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+        try:
+            raw = resp.read()
+        except http.client.IncompleteRead as exc:
+            # 🔴 สายหลุดกลางทางหลังเซิร์ฟเวอร์คำนวณเสร็จแล้ว
+            # ------------------------------------------------------------
+            # หน้าผลของชุดละ 200 ตัวใหญ่กว่า 1.5 MB (ฝังตาราง CSV ทั้งก้อน
+            # ไว้ในหน้า) ถ้าสายหลุดตอนโหลดมาได้ 90% การทิ้งทั้งก้อนแล้วส่งใหม่
+            # เท่ากับให้เซิร์ฟเวอร์เขาคำนวณ 200 ตัวซ้ำฟรี ๆ
+            # เราต้องการจากหน้านี้แค่เลขโฟลเดอร์ผลลัพธ์ ซึ่งมักอยู่ในส่วน
+            # ที่โหลดมาได้แล้ว จึงใช้ของที่ได้มาก่อน แล้วให้ตัวเรียกตัดสิน
+            # ว่าพอใช้ไหม (ถ้าไม่พอ submit_swissadme_batch จะฟ้องเอง)
+            raw = exc.partial
+        return raw.decode("utf-8", errors="replace")
 
 
 def fetch_with_retry(fetch: Fetch, url: str, data: dict[str, str] | None,
@@ -501,9 +518,10 @@ def fetch_with_retry(fetch: Fetch, url: str, data: dict[str, str] | None,
                 raise
         except urllib.error.URLError as exc:
             last = str(exc.reason)
-        except (TimeoutError, OSError) as exc:
+        except (TimeoutError, OSError, http.client.HTTPException) as exc:
             # การเชื่อมต่อหมดเวลาหรือถูกตัดกลางทาง ไม่ได้ขึ้นเป็น URLError
             # เสมอไป ถ้าไม่จับไว้ งานทั้งก้อนจะตายเพราะชุดเดียวที่ช้า
+            # IncompleteRead ก็มาทางนี้ และเป็น HTTPException ไม่ใช่ OSError
             last = "{}: {}".format(type(exc).__name__, exc)
         if attempt < tries:
             sleep(backoff * attempt)
@@ -913,7 +931,7 @@ def do_swissadme(args) -> int:
     if args.limit:
         molecules = molecules[:args.limit]
     run_swissadme(molecules, Path(args.swissadme_cache), http_fetch,
-                  delay=args.delay)
+                  delay=args.delay, batch_size=args.batch_size)
     return 0
 
 
@@ -972,6 +990,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--out-dir", default="data/processed")
     ap.add_argument("--delay", type=float, default=SWISSADME_DELAY,
                     help="หน่วงระหว่างชุดของ SwissADME (วินาที)")
+    ap.add_argument("--batch-size", type=int, default=SWISSADME_BATCH,
+                    help="โมเลกุลต่อชุดของ SwissADME (เว็บกำหนดไม่เกิน {}) "
+                         "ลดลงถ้าสายหลุดกลางทางบ่อย เพราะหน้าผลจะเล็กลง"
+                         .format(SWISSADME_BATCH))
     ap.add_argument("--protox-delay", type=float, default=PROTOX_DELAY,
                     help="หน่วงระหว่างโมเลกุลของ ProTox (วินาที)")
     ap.add_argument("--limit", type=int, default=0,
