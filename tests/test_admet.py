@@ -1028,3 +1028,40 @@ def test_the_batch_limit_is_off_by_default(tmp_path):
                                 delay=0, batch_size=1,
                                 sleep=lambda s: None, log=lambda m: None)
     assert "A" in saved and "B" in saved
+
+
+# ---------------------------------------------------------------------------
+# 🔴 ไฟล์ผลว่างชุดเดียว = เว็บไม่ว่าง ไม่ใช่เหตุให้ทิ้งงานทั้งก้อน
+#    แต่ว่างติดกันหลายชุด = ปัญหาอยู่ที่เรา ต้องหยุด
+# ---------------------------------------------------------------------------
+
+def _empty_then_good():
+    """ชุดแรกได้ไฟล์ว่าง (รอครบทุกรอบ) ชุดที่สองได้ผลปกติ"""
+    replies = [swiss_page("1")] + [""] * 6
+    replies += [swiss_page("2"),
+                swiss_csv(["B", "CCC", "High", "No", "No", "No", "No", "No",
+                           "No", "No", "0.55", "0", "0", "0", "0"])]
+    return FakeFetch(replies)
+
+
+def test_one_empty_result_file_skips_that_batch_and_carries_on(tmp_path):
+    cache = tmp_path / "swiss.json"
+    saved = admet.run_swissadme([mol("A"), mol("B", "CCC")], cache,
+                                _empty_then_good(), delay=0, batch_size=1,
+                                sleep=lambda s: None, log=lambda m: None)
+    assert "error" in saved["A"]          # ชุดที่ว่างถูกบันทึกไว้ให้ส่งใหม่ภายหลัง
+    assert saved["B"]["GI absorption"] == "High"   # ชุดถัดไปยังได้ทำ
+
+
+def test_empty_result_files_in_a_row_stop_the_run(tmp_path):
+    cache = tmp_path / "swiss.json"
+    fetch = FakeFetch([swiss_page(str(n // 7 + 1)) if n % 7 == 0 else ""
+                       for n in range(7 * 3)])
+    with pytest.raises(admet.SetupError) as got:
+        admet.run_swissadme([mol("A"), mol("B"), mol("C"), mol("D")], cache,
+                            fetch, delay=0, batch_size=1, empty_limit=3,
+                            sleep=lambda s: None, log=lambda m: None)
+    assert "ติดกัน" in str(got.value)
+    # ชุดที่ 4 ต้องไม่ถูกส่ง — หยุดแล้วคือหยุด
+    saved = json.loads(cache.read_text(encoding="utf-8"))
+    assert "D" not in saved

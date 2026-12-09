@@ -572,6 +572,16 @@ def download_swissadme_csv(result_id: str, expected: int, fetch: Fetch,
     return best
 
 
+class EmptyResult(SetupError):
+    """
+    เซิร์ฟเวอร์ตอบกลับ แต่ไฟล์ผลยังว่างแม้รอแล้วหลายรอบ
+
+    แยกชนิดไว้เพราะความหมายต่างกับ SetupError อื่น ๆ: อันนี้คือ
+    "รอบนี้เว็บเขาไม่ว่าง" ซึ่งข้ามชุดแล้วไปต่อได้ ไม่ใช่ "เราส่งผิด"
+    ซึ่งต้องหยุดทั้งงาน
+    """
+
+
 def submit_swissadme_batch(batch: Sequence[Molecule], fetch: Fetch,
                            sleep: Callable[[float], None] = time.sleep
                            ) -> list[dict[str, str]]:
@@ -586,7 +596,7 @@ def submit_swissadme_batch(batch: Sequence[Molecule], fetch: Fetch,
         raise SetupError("หาเลขโฟลเดอร์ผลลัพธ์ในหน้าตอบกลับของ SwissADME ไม่พบ")
     rows = download_swissadme_csv(result_id, len(batch), fetch, sleep=sleep)
     if not rows:
-        raise SetupError(
+        raise EmptyResult(
             "SwissADME ตอบกลับมาแต่ไฟล์ CSV ว่าง (ชุดนี้ {} ตัว)".format(len(batch)))
     return rows
 
@@ -637,6 +647,7 @@ def run_swissadme(molecules: Sequence[Molecule], cache_path: Path,
                   batch_size: int = SWISSADME_BATCH,
                   retry_failed: bool = False,
                   max_batches: int = 0,
+                  empty_limit: int = 3,
                   sleep: Callable[[float], None] = time.sleep,
                   log: Callable[[str], None] = print) -> dict[str, Any]:
     """
@@ -657,10 +668,30 @@ def run_swissadme(molecules: Sequence[Molecule], cache_path: Path,
     groups = batches(todo, batch_size)
     log("SwissADME: มีผลแล้ว {:,} ตัว เหลือ {:,} ตัว = {} ชุด".format(
         len(cache), len(todo), len(groups)))
+    empty_run = 0
     for i, group in enumerate(groups, start=1):
         if i > 1:
             sleep(delay)
-        rows = submit_swissadme_batch(group, fetch, sleep=sleep)
+        try:
+            rows = submit_swissadme_batch(group, fetch, sleep=sleep)
+        except EmptyResult as exc:
+            # ชุดเดียวที่ไม่ได้ผลเลย = เว็บเขาไม่ว่างรอบนี้ ข้ามไปก่อน
+            # แต่ถ้าว่างติดกันหลายชุด แปลว่าปัญหาอยู่ที่เรา/เซิร์ฟเวอร์
+            # ไม่ใช่ที่โมเลกุล ต้องหยุด ไม่ใช่ไล่ส่งต่อให้ครบ 30 ชุด
+            empty_run += 1
+            for m in group:
+                cache[m.ligand_id] = {"ligand_id": m.ligand_id,
+                                      "error": str(exc)}
+            _save_cache(cache_path, cache)
+            log("  ชุด {}/{}: ไฟล์ผลว่าง ข้ามไว้ก่อน ({} ชุดติดกัน)".format(
+                i, len(groups), empty_run))
+            if empty_run >= empty_limit:
+                raise SetupError(
+                    "SwissADME คืนไฟล์ผลว่าง {} ชุดติดกัน — หยุดก่อน "
+                    "ผลที่ได้แล้วอยู่ในแคช ลองใหม่ภายหลังด้วย --retry-failed"
+                    .format(empty_run)) from exc
+            continue
+        empty_run = 0
         got = {row["ligand_id"]: row for row in rows if row.get("ligand_id")}
         missing = 0
         for m in group:
