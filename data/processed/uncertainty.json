@@ -1,0 +1,163 @@
+{
+  "n": 43,
+  "rho_observed": 0.1958696720541197,
+  "rho_observed_lo": -0.10082444595718933,
+  "rho_observed_hi": 0.46286753561685356,
+  "sources": [
+    {
+      "name": "docking_seed",
+      "label": "ความสุ่มของ docking",
+      "sigma_craf": 0.26404215575144274,
+      "sigma_vegfr2": 0.24782248642659088,
+      "evidence": "seed_variance.json — mean_sd ของ 5 seed",
+      "in_budget": true,
+      "reliability_rspi": 0.8545288388810285,
+      "variance_share": 0.10929467417686539
+    },
+    {
+      "name": "receptor_conformation",
+      "label": "การเลือกโครงสร้างโปรตีน",
+      "sigma_craf": 0.7309885706338868,
+      "sigma_vegfr2": 0.7309885706338868,
+      "evidence": "vegfr2_4asd เทียบ vegfr2_3wzd — r = 0.463 จาก 4010 โมเลกุล",
+      "in_budget": true,
+      "reliability_rspi": 0.46202456343950504,
+      "variance_share": 0.8907053258231346
+    },
+    {
+      "name": "surrogate",
+      "label": "โมเดลทำนายคะแนน (ไม่อยู่ในงบ)",
+      "sigma_craf": 0.5904674791988421,
+      "sigma_vegfr2": 0.5904674791988421,
+      "evidence": "ml_benchmark.json — RMSE ที่ดีที่สุด (มีผลต่อการเลือกตัวมา dock ไม่ใช่คะแนนที่จัดอันดับ)",
+      "in_budget": false,
+      "reliability_rspi": 0.5570560714862561,
+      "variance_share": null
+    }
+  ],
+  "reliability_score": 0.4398221867024419,
+  "reliability_activity": 0.5521490878728788,
+  "assay_sigma": 0.68,
+  "sd_delta_pIC50": 1.4370013594926314,
+  "rho_true": 0.39746642623450207,
+  "rho_true_lo": -0.20459692300196944,
+  "rho_true_hi": 0.9392689703935836,
+  "scenarios": [
+    {
+      "name": "ตามที่วัดได้จริง (มี noise ทุกแหล่ง)",
+      "reliability_score": 0.4398221867024419,
+      "reliability_activity": 0.5521490878728788,
+      "rho": 0.1958696720541197,
+      "required_n": 202.33169929925614,
+      "power_at_n": 0.24041805353735501
+    },
+    {
+      "name": "ถ้าตัด ความสุ่มของ docking ออก",
+      "reliability_score": 0.4685032151671462,
+      "reliability_activity": 0.5521490878728788,
+      "rho": 0.20215520009111831,
+      "required_n": 189.80597879557362,
+      "power_at_n": 0.2534841575878263
+    },
+    {
+      "name": "ถ้าตัด การเลือกโครงสร้างโปรตีน ออก",
+      "reliability_score": 0.8535080772964445,
+      "reliability_activity": 0.5521490878728788,
+      "rho": 0.2728553334072867,
+      "required_n": 103.15170900104383,
+      "power_at_n": 0.4248785192923834
+    },
+    {
+      "name": "ถ้าคะแนน docking ไม่มี noise เลย",
+      "reliability_score": 1.0,
+      "reliability_activity": 0.5521490878728788,
+      "rho": 0.2953443243868389,
+      "required_n": 87.70054636244022,
+      "power_at_n": 0.4861602588948081
+    },
+    {
+      "name": "ถ้าฤทธิ์ที่วัดไม่มี noise เลย",
+      "reliability_score": 0.4398221867024419,
+      "reliability_activity": 1.0,
+      "rho": 0.2635961219864366,
+      "required_n": 110.69100288606869,
+      "power_at_n": 0.40031601962081753
+    },
+    {
+      "name": "ถ้าวัดได้แม่นสมบูรณ์ทั้งสองฝั่ง",
+      "reliability_score": 1.0,
+      "reliability_activity": 1.0,
+      "rho": 0.39746642623450207,
+      "required_n": 47.36024932125597,
+      "power_at_n": 0.7581531697287661
+    }
+  ],
+  "n_public_ceiling": 48,
+  "n_public_per_target": [
+    2180,
+    7274
+  ],
+  "detectable_at_n": 0.30034386087263426,
+  "reliability_needed": 0.5710006710566187,
+  "confounder": [
+    {
+      "name": "craf_on_target",
+      "label": "เปอร์เซ็นไทล์ C-RAF ↔ pIC50(C-RAF)",
+      "rho": 0.4836065794572521,
+      "lo": 0.22428280492133795,
+      "hi": 0.6875548877696392,
+      "rho_size_corrected": 0.403746682878047,
+      "lo_size_corrected": 0.11308734724347484,
+      "hi_size_corrected": 0.6269955647657228
+    },
+    {
+      "name": "vegfr2_on_target",
+      "label": "เปอร์เซ็นไทล์ VEGFR2 ↔ pIC50(VEGFR2)",
+      "rho": 0.33445346637063056,
+      "lo": 0.06545592130155127,
+      "hi": 0.5956915501228652,
+      "rho_size_corrected": 0.11432886612895342,
+      "lo_size_corrected": -0.20354119951845337,
+      "hi_size_corrected": 0.4436625250534377
+    },
+    {
+      "name": "craf_cross_talk",
+      "label": "เปอร์เซ็นไทล์ C-RAF ↔ pIC50(VEGFR2) [ข้ามเป้า]",
+      "rho": 0.40476550109508347,
+      "lo": 0.13510240789682615,
+      "hi": 0.601023700570401,
+      "rho_size_corrected": 0.09628091434241452,
+      "lo_size_corrected": -0.22076792273807724,
+      "hi_size_corrected": 0.41559328244438554
+    },
+    {
+      "name": "vegfr2_cross_talk",
+      "label": "เปอร์เซ็นไทล์ VEGFR2 ↔ pIC50(C-RAF) [ข้ามเป้า]",
+      "rho": 0.2653624129000148,
+      "lo": -0.03081932675842115,
+      "hi": 0.5179881510021366,
+      "rho_size_corrected": 0.21037128378210682,
+      "lo_size_corrected": -0.06982373935729999,
+      "hi_size_corrected": 0.4666162011855773
+    },
+    {
+      "name": "rspi_vs_delta",
+      "label": "RSPI ↔ ΔpIC50",
+      "rho": 0.1958696720541197,
+      "lo": -0.09527052591751797,
+      "hi": 0.44355296553734674,
+      "rho_size_corrected": 0.2317363236446004,
+      "lo_size_corrected": -0.06040902737465763,
+      "hi_size_corrected": 0.4760823493793521
+    }
+  ],
+  "heavy_atom_rho_craf": 0.5244484213393731,
+  "heavy_atom_rho_vegfr2": 0.3448650378843658,
+  "notes": [
+    "σ(pIC50) = 0.68 มาจากวรรณกรรม (Kalliokoski et al. 2013, PLoS ONE 8(4):e61007) ไม่ได้วัดจากชุดข้อมูลนี้ เพราะสารเกือบทุกตัวมีการวัดครั้งเดียว",
+    "ความไม่แน่นอนจากการเลือกโครงสร้างประมาณจาก VEGFR2 สองโครงสร้าง แล้วใช้ค่าเดียวกันกับ C-RAF ด้วย เพราะ C-RAF เป็นโมเดล homology ที่มีโครงสร้างเดียว จึงเป็นการประมาณแบบอนุรักษ์นิยม",
+    "สองโครงสร้าง VEGFR2 มี SD ไม่เท่ากัน จึงไม่ใช่การวัดซ้ำแบบขนานเต็มรูป ค่า r ที่ใช้เป็นสัดส่วนความแปรปรวนร่วม ซึ่งเป็นขอบเขตบนของความสามารถทำซ้ำ",
+    "การแก้การกด (disattenuation) สมมติว่า noise เป็นแบบบวกและไม่สัมพันธ์กับค่าจริง ถ้า noise ของ docking เอนเอียงตามขนาดโมเลกุล ข้อสมมตินี้จะไม่จริง และ ρ_จริง จะถูกประเมินสูงเกินไป",
+    "ผลการทดสอบสมมติฐาน 3.1 ยังเป็น ρ = +0.196 [-0.101, +0.463] ไม่มีนัยสำคัญ ตามเดิม งบประมาณนี้อธิบายว่าทำไม ไม่ได้เปลี่ยนผล"
+  ]
+}

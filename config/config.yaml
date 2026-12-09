@@ -327,6 +327,18 @@ analysis:
     min_spearman: 0.60
     min_overlap: 0.50
     overlap_k: 20
+  # งบประมาณความไม่แน่นอน (uncertainty) — ใช้โดย src/uncertainty.py
+  #
+  # ความแปรปรวนของ pIC50 สาธารณะ หน่วยเป็น log unit
+  # 🔴 ค่านี้มาจากวรรณกรรม ไม่ได้วัดจากชุดข้อมูลนี้ เพราะสารเกือบทุกตัว
+  #    ในชุดตรวจมีการวัดครั้งเดียว (pIC50_spread = 0) จึงประมาณเองไม่ได้
+  #    Kalliokoski T, Kramer C, Vulpetti A, Gedeck P (2013)
+  #    "Comparability of Mixed IC50 Data - A Statistical Analysis"
+  #    PLoS ONE 8(4):e61007 — รายงาน sigma(pIC50) = 0.68 สำหรับ ChEMBL
+  #    (ข้อมูลภายในห้องปฏิบัติการเดียวกันได้ 0.17-0.22)
+  uncertainty:
+    assay_sigma_pic50: 0.68
+
   # seed ของความสุ่มในขั้นวิเคราะห์ (วิธีเปรียบเทียบแบบสุ่ม, bootstrap)
   # แยกจาก seed ของขั้นอื่นเพื่อให้เปลี่ยนได้โดยไม่กระทบไลบรารีหรือ docking
   random_seed: 42
