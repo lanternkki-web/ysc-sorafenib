@@ -82,6 +82,7 @@ STEPS: list[tuple[str, str, str]] = [
     ("dashboard",  "src.dashboard", "ตอนที่ 13 — หน้าเว็บสำรวจผล เปิดได้โดยไม่ต้องต่อเน็ต"),
     ("dude",       "src.dude",      "ตรวจสอบว่า docking แยกสารออกฤทธิ์จากสารหลอกได้จริงไหม"),
     ("admet",      "src.admet",     "ข้อเสนอ 6.1 ข้อ 5 — SwissADME + ProTox เป็นธงเตือน"),
+    ("indices",    "src.selectivity_indices", "เทียบ RSPI กับดัชนีความจำเพาะที่อ้างอิงวรรณกรรมได้"),
     ("doctor",     "src.cli",       "ตรวจสภาพแวดล้อมของเครื่องนี้ (รันก่อนเริ่มงานบนเครื่องใหม่)"),
 ]
 
@@ -397,6 +398,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
 
     if command == "admet":
         from .admet import main as m
+        return m(list(rest))
+
+    if command == "indices":
+        from .selectivity_indices import main as m
         return m(list(rest))
 
     if command == "dashboard":
