@@ -20,6 +20,8 @@ from src.evaluate import (
     borda_count,
     bootstrap_ci,
     consistent_ranking_rate,
+    kuncheva_index,
+    rank_biased_overlap,
     rank_methods_by,
     read_validation_csv,
     recall_at_k,
@@ -495,3 +497,55 @@ def test_every_recall_value_is_a_valid_proportion():
                 assert 0.0 <= v <= 1.0, (
                     "{} K={} {} = {:.3f} ออกนอกช่วง 0 ถึง 1"
                     .format(method, k, name, v))
+
+
+# ===========================================================================
+# 🔴 Rank-Biased Overlap — ต้อง "เห็นตำแหน่ง" ที่ CRR/Kuncheva มองไม่เห็น
+# ===========================================================================
+
+def test_rbo_is_one_for_identical_rankings():
+    r = list(range(50))
+    assert rank_biased_overlap(r, r, p=0.9) == pytest.approx(1.0)
+
+
+def test_rbo_is_zero_for_disjoint_rankings():
+    a = list(range(50))
+    b = list(range(100, 150))
+    assert rank_biased_overlap(a, b, p=0.9) == pytest.approx(0.0)
+
+
+def test_rbo_sees_order_where_crr_and_kuncheva_cannot():
+    """
+    หัวใจของการเพิ่ม RBO: สองรายชื่อที่เป็นสมาชิกชุดเดียวกันเป๊ะ แต่สลับ
+    ตำแหน่งกันหมด — CRR และ Kuncheva ได้ค่าเต็ม (เพราะดูแค่เซต) แต่ RBO ต้องต่ำ
+    """
+    a = list(range(50))
+    b = list(reversed(a))              # เซตเดียวกันเป๊ะ แต่อันดับกลับหัว
+    rank_a = {m: i + 1 for i, m in enumerate(a)}
+    rank_b = {m: i + 1 for i, m in enumerate(b)}
+
+    # CRR และ Kuncheva มองว่าเหมือนกันทุกประการ
+    assert consistent_ranking_rate(rank_a, rank_b, k=50) == pytest.approx(1.0)
+    assert kuncheva_index(50, 50, 3323) == pytest.approx(1.0)
+    # RBO เห็นว่าอันดับคนละเรื่อง
+    assert rank_biased_overlap(a, b, p=0.9) < 0.5
+
+
+def test_rbo_rewards_agreement_at_the_top_more_than_at_the_bottom():
+    base = list(range(50))
+    swap_top = [1, 0] + list(range(2, 50))          # สลับอันดับ 1–2
+    swap_bottom = list(range(48)) + [49, 48]        # สลับอันดับ 49–50
+    # ความไม่ตรงกันที่หัวตารางต้องทำให้ RBO ตกมากกว่าที่ท้ายตาราง
+    assert rank_biased_overlap(base, swap_top, p=0.9) < \
+        rank_biased_overlap(base, swap_bottom, p=0.9)
+
+
+def test_rbo_rejects_p_outside_the_open_unit_interval():
+    with pytest.raises(SetupError):
+        rank_biased_overlap([1, 2], [1, 2], p=1.0)
+    with pytest.raises(SetupError):
+        rank_biased_overlap([1, 2], [1, 2], p=0.0)
+
+
+def test_rbo_on_empty_rankings_is_nan():
+    assert math.isnan(rank_biased_overlap([], [], p=0.9))

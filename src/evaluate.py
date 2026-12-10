@@ -238,6 +238,56 @@ def chance_overlap(k: int, n: int) -> float:
     return float(k) / float(n)
 
 
+def rank_biased_overlap(
+    rank_a: Sequence[Any], rank_b: Sequence[Any], p: float = 0.9
+) -> float:
+    """
+    Rank-Biased Overlap (Webber, Moffat & Zobel 2010) — ความเหมือนของสองอันดับ
+    ที่ "เห็นตำแหน่ง" ไม่ใช่แค่เห็นว่าซ้ำกันเป็นเซตหรือไม่
+
+        RBO_ext = (X_k / k)·p^k + ((1−p)/p)·Σ_{d=1}^{k} (X_d / d)·p^d
+        เมื่อ X_d = |A[:d] ∩ B[:d]| คือจำนวนที่ซ้ำกันเมื่อดูลึก d อันดับแรก
+
+    p คือน้ำหนักของความลึก ยิ่งใกล้ 1 ยิ่งให้ความสำคัญกับอันดับท้าย ๆ ด้วย
+    ที่ p = 0.9 อันดับ 10 แรกมีน้ำหนักรวมราว 86%
+
+    🔴 ทำไมต้องเพิ่ม ทั้งที่มี Kuncheva แล้ว
+    ------------------------------------------------------------------
+    CRR และ Kuncheva วัดจาก "เซต" ของ K อันดับแรก สองรายชื่อที่มีสมาชิก
+    ชุดเดียวกันเป๊ะแต่สลับตำแหน่งกันหมด จะได้ CRR และ Kuncheva เท่ากับ
+    รายชื่อที่เหมือนกันทุกตำแหน่ง ทั้งที่อันดับจริงคนละเรื่อง RBO เห็นข้อนี้
+    """
+    if not 0.0 < p < 1.0:
+        raise SetupError("p ต้องอยู่ระหว่าง 0 ถึง 1 (ไม่รวมปลาย)")
+    a = list(rank_a)
+    b = list(rank_b)
+    k = min(len(a), len(b))
+    if k == 0:
+        return float("nan")
+
+    seen_a: set[Any] = set()
+    seen_b: set[Any] = set()
+    overlap = 0                      # X_d สะสม
+    weighted = 0.0                   # Σ (X_d / d)·p^d
+    pw = 1.0                         # p^d ระหว่างวน (เริ่มที่ p^0 แล้วคูณก่อนใช้)
+    for d in range(1, k + 1):
+        pw *= p                      # ตอนนี้ pw = p^d
+        x, y = a[d - 1], b[d - 1]
+        # ปรับจำนวนที่ซ้ำกันเมื่อลึกขึ้นหนึ่งอันดับ
+        if x == y:
+            overlap += 1
+        else:
+            if x in seen_b:
+                overlap += 1
+            if y in seen_a:
+                overlap += 1
+        seen_a.add(x)
+        seen_b.add(y)
+        weighted += (overlap / d) * pw
+    agreement_k = overlap / k        # X_k / k
+    return agreement_k * (p ** k) + ((1.0 - p) / p) * weighted
+
+
 def consistent_ranking_rate(
     rank_a: Mapping[Any, int], rank_b: Mapping[Any, int], k: int
 ) -> float:

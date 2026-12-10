@@ -171,27 +171,32 @@ class MethodConsistency:
     overlap: int
     raw_rate: float
     index: float
+    rbo: float
     structure_blind: bool
     n_selected_a: int
     n_selected_b: int
 
 
-def _index_for(pool: Pool, method: str, k: int, seed: int) -> tuple[float, int, int, int]:
-    """คืน (ดัชนี, จำนวนที่ซ้ำ, จำนวนที่เลือกได้ชุด A, ชุด B)"""
-    from .evaluate import kuncheva_index
+def _index_for(pool: Pool, method: str, k: int,
+               seed: int) -> tuple[float, float, int, int, int]:
+    """คืน (Kuncheva, RBO, จำนวนที่ซ้ำ, จำนวนที่เลือกได้ชุด A, ชุด B)"""
+    from .evaluate import kuncheva_index, rank_biased_overlap
 
-    a = set(select_indices(method, pool, pool.vegfr2_a, k,
-                           np.random.default_rng(seed)))
+    # เก็บเป็นลิสต์เรียงอันดับ ไม่ใช่เซต เพราะ RBO ต้องเห็นตำแหน่ง
+    list_a = select_indices(method, pool, pool.vegfr2_a, k,
+                            np.random.default_rng(seed))
     # 🔴 คนละ seed สำหรับชุด B ของวิธีที่มีการสุ่ม
     # ถ้าใช้ seed เดียวกัน random จะหยิบชุดเดิมเป๊ะแล้วได้คะแนนเต็ม
     # ทั้งที่ความเหมือนนั้นมาจากตัวเลขสุ่มชุดเดียวกัน ไม่ใช่จากโครงสร้างโปรตีน
-    b = set(select_indices(method, pool, pool.vegfr2_b, k,
-                           np.random.default_rng(seed + 10_000)))
+    list_b = select_indices(method, pool, pool.vegfr2_b, k,
+                            np.random.default_rng(seed + 10_000))
+    a, b = set(list_a), set(list_b)
     if not a or not b:
-        return float("nan"), 0, len(a), len(b)
+        return float("nan"), float("nan"), 0, len(a), len(b)
     eff_k = min(len(a), len(b))
     overlap = len(a & b)
     return (kuncheva_index(overlap, eff_k, len(pool)),
+            rank_biased_overlap(list_a, list_b),
             overlap, len(a), len(b))
 
 
@@ -209,11 +214,11 @@ def consistency_table(pool: Pool, k_values: Sequence[int],
                 "  ถ้าเลือกทั้งกลุ่ม สองชุดจะเหมือนกันเสมอ ค่าที่ได้ไม่มีความหมาย"
                 .format(k, n))
         for i, method in enumerate(METHODS):
-            idx, overlap, na, nb = _index_for(pool, method, k, seed + i)
+            idx, rbo, overlap, na, nb = _index_for(pool, method, k, seed + i)
             eff = min(na, nb) or 1
             out.append(MethodConsistency(
                 method=method, k=int(k), overlap=overlap,
-                raw_rate=overlap / eff, index=idx,
+                raw_rate=overlap / eff, index=idx, rbo=rbo,
                 structure_blind=method in STRUCTURE_BLIND,
                 n_selected_a=na, n_selected_b=nb))
     return out
@@ -373,6 +378,23 @@ class ConsistencyReport:
                           if x.method == method and x.k == k), None)
                 cells.append("{:>12}".format(
                     "-" if r is None else "{:+.3f}".format(r.index)))
+            mark = "  ⚠" if method in STRUCTURE_BLIND else ""
+            L.append("  {:<34}{}{}".format(
+                METHOD_LABELS[method], "".join(cells), mark))
+
+        L += ["", "-" * 78, "",
+              "  Rank-Biased Overlap (RBO, p=0.9) — เห็น 'ตำแหน่ง' ที่ Kuncheva",
+              "  มองไม่เห็น สมาชิกชุดเดียวกันแต่สลับอันดับกัน Kuncheva ให้เต็ม",
+              "  แต่ RBO ต่ำ (Webber, Moffat & Zobel 2010)", ""]
+        L += [head, ""]
+        for method in METHODS:
+            cells = []
+            for k in self.k_values:
+                r = next((x for x in self.rows
+                          if x.method == method and x.k == k), None)
+                cells.append("{:>12}".format(
+                    "-" if r is None or r.rbo != r.rbo
+                    else "{:.3f}".format(r.rbo)))
             mark = "  ⚠" if method in STRUCTURE_BLIND else ""
             L.append("  {:<34}{}{}".format(
                 METHOD_LABELS[method], "".join(cells), mark))
