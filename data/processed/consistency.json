@@ -9,10 +9,10 @@
     50
   ],
   "rounds": 1000,
-  "structure_rho": 0.41500024413147085,
-  "n_pass_a": 177,
-  "n_pass_b": 366,
-  "n_pass_both": 176,
+  "structure_rho": 0.417832094758012,
+  "n_pass_a": 165,
+  "n_pass_b": 346,
+  "n_pass_both": 164,
   "structure_blind": [
     "craf_only",
     "tanimoto"
@@ -21,9 +21,10 @@
     {
       "method": "pareto",
       "k": 10,
-      "overlap": 2,
-      "raw_rate": 0.2,
-      "index": 0.1975852701479022,
+      "overlap": 1,
+      "raw_rate": 0.1,
+      "index": 0.09728342891638998,
+      "rbo": 0.04950372915000001,
       "structure_blind": false,
       "n_selected_a": 10,
       "n_selected_b": 10
@@ -34,6 +35,7 @@
       "overlap": 0,
       "raw_rate": 0.0,
       "index": -0.003018412315122246,
+      "rbo": 0.0,
       "structure_blind": false,
       "n_selected_a": 10,
       "n_selected_b": 10
@@ -44,6 +46,7 @@
       "overlap": 10,
       "raw_rate": 1.0,
       "index": 1.0,
+      "rbo": 1.0,
       "structure_blind": true,
       "n_selected_a": 10,
       "n_selected_b": 10
@@ -54,6 +57,7 @@
       "overlap": 10,
       "raw_rate": 1.0,
       "index": 1.0,
+      "rbo": 1.0,
       "structure_blind": true,
       "n_selected_a": 10,
       "n_selected_b": 10
@@ -61,9 +65,10 @@
     {
       "method": "rspi_only",
       "k": 10,
-      "overlap": 0,
-      "raw_rate": 0.0,
-      "index": -0.003018412315122246,
+      "overlap": 1,
+      "raw_rate": 0.1,
+      "index": 0.09728342891638998,
+      "rbo": 0.0669372434357143,
       "structure_blind": false,
       "n_selected_a": 10,
       "n_selected_b": 10
@@ -74,6 +79,7 @@
       "overlap": 0,
       "raw_rate": 0.0,
       "index": -0.003018412315122246,
+      "rbo": 0.0,
       "structure_blind": false,
       "n_selected_a": 10,
       "n_selected_b": 10
@@ -81,9 +87,10 @@
     {
       "method": "pareto",
       "k": 20,
-      "overlap": 3,
-      "raw_rate": 0.15,
-      "index": 0.14485316379049348,
+      "overlap": 2,
+      "raw_rate": 0.1,
+      "index": 0.09455040871934604,
+      "rbo": 0.05575755522382952,
       "structure_blind": false,
       "n_selected_a": 20,
       "n_selected_b": 20
@@ -94,6 +101,7 @@
       "overlap": 0,
       "raw_rate": 0.0,
       "index": -0.006055101422948834,
+      "rbo": 0.0,
       "structure_blind": false,
       "n_selected_a": 20,
       "n_selected_b": 20
@@ -104,6 +112,7 @@
       "overlap": 20,
       "raw_rate": 1.0,
       "index": 1.0,
+      "rbo": 1.0,
       "structure_blind": true,
       "n_selected_a": 20,
       "n_selected_b": 20
@@ -114,6 +123,7 @@
       "overlap": 20,
       "raw_rate": 1.0,
       "index": 1.0,
+      "rbo": 1.0,
       "structure_blind": true,
       "n_selected_a": 20,
       "n_selected_b": 20
@@ -121,9 +131,10 @@
     {
       "method": "rspi_only",
       "k": 20,
-      "overlap": 0,
-      "raw_rate": 0.0,
-      "index": -0.006055101422948834,
+      "overlap": 2,
+      "raw_rate": 0.1,
+      "index": 0.09455040871934604,
+      "rbo": 0.06506270836698229,
       "structure_blind": false,
       "n_selected_a": 20,
       "n_selected_b": 20
@@ -134,6 +145,7 @@
       "overlap": 1,
       "raw_rate": 0.05,
       "index": 0.04424765364819861,
+      "rbo": 0.01084757189889869,
       "structure_blind": false,
       "n_selected_a": 20,
       "n_selected_b": 20
@@ -141,9 +153,10 @@
     {
       "method": "pareto",
       "k": 50,
-      "overlap": 10,
-      "raw_rate": 0.2,
-      "index": 0.18777879621142682,
+      "overlap": 12,
+      "raw_rate": 0.24,
+      "index": 0.2283898564008555,
+      "rbo": 0.06738993412170884,
       "structure_blind": false,
       "n_selected_a": 50,
       "n_selected_b": 50
@@ -154,6 +167,7 @@
       "overlap": 1,
       "raw_rate": 0.02,
       "index": 0.005029025358997861,
+      "rbo": 0.0007615169256444606,
       "structure_blind": false,
       "n_selected_a": 50,
       "n_selected_b": 50
@@ -164,6 +178,7 @@
       "overlap": 50,
       "raw_rate": 1.0,
       "index": 1.0,
+      "rbo": 0.9999999999999997,
       "structure_blind": true,
       "n_selected_a": 50,
       "n_selected_b": 50
@@ -174,6 +189,7 @@
       "overlap": 50,
       "raw_rate": 1.0,
       "index": 1.0,
+      "rbo": 0.9999999999999997,
       "structure_blind": true,
       "n_selected_a": 50,
       "n_selected_b": 50
@@ -181,9 +197,10 @@
     {
       "method": "rspi_only",
       "k": 50,
-      "overlap": 3,
-      "raw_rate": 0.06,
-      "index": 0.04564008554842652,
+      "overlap": 4,
+      "raw_rate": 0.08,
+      "index": 0.06594561564314085,
+      "rbo": 0.06264794613345052,
       "structure_blind": false,
       "n_selected_a": 50,
       "n_selected_b": 50
@@ -191,9 +208,10 @@
     {
       "method": "constraint_only",
       "k": 50,
-      "overlap": 11,
-      "raw_rate": 0.22,
-      "index": 0.20808432630614115,
+      "overlap": 15,
+      "raw_rate": 0.3,
+      "index": 0.2893064466849985,
+      "rbo": 0.06488009211753966,
       "structure_blind": false,
       "n_selected_a": 50,
       "n_selected_b": 50
@@ -203,107 +221,107 @@
     {
       "k": 10,
       "other": "random",
-      "value": 0.20060368246302446,
-      "lo": 5.551115123125783e-17,
-      "hi": 0.4012073649260489
+      "value": 0.10030184123151223,
+      "lo": -0.1003018412315122,
+      "hi": 0.20060368246302446
     },
     {
       "k": 10,
       "other": "tanimoto",
-      "value": -0.8024147298520978,
-      "lo": -1.0030184123151222,
-      "hi": -0.6018110473890734
+      "value": -0.90271657108361,
+      "lo": -1.1033202535466344,
+      "hi": -0.8024147298520978
     },
     {
       "k": 10,
       "other": "craf_only",
-      "value": -0.8024147298520978,
-      "lo": -1.0030184123151222,
-      "hi": -0.6018110473890734
+      "value": -0.90271657108361,
+      "lo": -1.1033202535466344,
+      "hi": -0.8024147298520978
     },
     {
       "k": 10,
       "other": "rspi_only",
-      "value": 0.20060368246302446,
-      "lo": 5.551115123125783e-17,
-      "hi": 0.4012073649260489
+      "value": 0.0,
+      "lo": -0.20060368246302446,
+      "hi": 0.2031112284938121
     },
     {
       "k": 10,
       "other": "constraint_only",
-      "value": 0.10030184123151221,
-      "lo": -0.20060368246302443,
-      "hi": 0.30090552369453666
+      "value": -0.10030184123151221,
+      "lo": -0.5015092061575611,
+      "hi": -0.1003018412315122
     },
     {
       "k": 20,
       "other": "random",
-      "value": 0.1509082652134423,
-      "lo": 0.0503027550711474,
-      "hi": 0.3018165304268846
-    },
-    {
-      "k": 20,
-      "other": "tanimoto",
-      "value": -0.8551468362095065,
-      "lo": -1.0060551014229488,
-      "hi": -0.753283757190433
-    },
-    {
-      "k": 20,
-      "other": "craf_only",
-      "value": -0.8551468362095065,
-      "lo": -1.0060551014229488,
-      "hi": -0.7545413260672116
-    },
-    {
-      "k": 20,
-      "other": "rspi_only",
-      "value": 0.1509082652134423,
-      "lo": -5.551115123125783e-17,
-      "hi": 0.3018165304268846
-    },
-    {
-      "k": 20,
-      "other": "constraint_only",
-      "value": 0.05030275507114744,
-      "lo": -0.15090826521344233,
+      "value": 0.10060551014229488,
+      "lo": -0.15090826521344236,
       "hi": 0.20121102028458976
     },
     {
+      "k": 20,
+      "other": "tanimoto",
+      "value": -0.9054495912806539,
+      "lo": -1.1079181804420213,
+      "hi": -0.804844081138359
+    },
+    {
+      "k": 20,
+      "other": "craf_only",
+      "value": -0.9054495912806539,
+      "lo": -1.1569633666363912,
+      "hi": -0.804844081138359
+    },
+    {
+      "k": 20,
+      "other": "rspi_only",
+      "value": 0.0,
+      "lo": -0.2515137753557372,
+      "hi": 0.1509082652134423
+    },
+    {
+      "k": 20,
+      "other": "constraint_only",
+      "value": 0.0,
+      "lo": -0.30181653042688467,
+      "hi": 0.10060551014229488
+    },
+    {
       "k": 50,
       "other": "random",
-      "value": 0.16244424075771463,
-      "lo": 0.0,
-      "hi": 0.24366636113657195
+      "value": 0.2030553009471433,
+      "lo": 0.04061106018942867,
+      "hi": 0.30458295142071495
     },
     {
       "k": 50,
       "other": "tanimoto",
-      "value": -0.8122212037885732,
-      "lo": -0.9340543843568592,
-      "hi": -0.7106935533150016
+      "value": -0.7716101435991445,
+      "lo": -0.8934433241674304,
+      "hi": -0.6700824931255728
     },
     {
       "k": 50,
       "other": "craf_only",
-      "value": -0.8122212037885732,
-      "lo": -0.9543599144515735,
-      "hi": -0.7106935533150016
+      "value": -0.7716101435991445,
+      "lo": -0.8934433241674304,
+      "hi": -0.6497769630308585
     },
     {
       "k": 50,
       "other": "rspi_only",
-      "value": 0.1421387106630003,
-      "lo": 0.0,
-      "hi": 0.24366636113657192
+      "value": 0.16244424075771463,
+      "lo": 0.04061106018942867,
+      "hi": 0.2644795294836541
     },
     {
       "k": 50,
       "other": "constraint_only",
-      "value": 0.12183318056828597,
-      "lo": 0.0197978918423469,
-      "hi": 0.3045829514207149
+      "value": 0.18274977085242897,
+      "lo": 0.12183318056828596,
+      "hi": 0.4061106018942866
     }
   ]
 }

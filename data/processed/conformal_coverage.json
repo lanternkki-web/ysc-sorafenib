@@ -1,0 +1,51 @@
+{
+  "promised": 0.95,
+  "n_splits": 5,
+  "mean_coverage": 0.9554981426065423,
+  "min_coverage": 0.9330306469920545,
+  "max_coverage": 0.9693181818181819,
+  "per_fold": [
+    {
+      "fold": 0,
+      "n_fit": 2818,
+      "n_calibration": 705,
+      "n_test": 881,
+      "delta": 0.9041616821289065,
+      "coverage": 0.9545970488081725
+    },
+    {
+      "fold": 1,
+      "n_fit": 2861,
+      "n_calibration": 662,
+      "n_test": 881,
+      "delta": 1.2197022323608397,
+      "coverage": 0.9545970488081725
+    },
+    {
+      "fold": 2,
+      "n_fit": 2965,
+      "n_calibration": 558,
+      "n_test": 881,
+      "delta": 1.2636191024780281,
+      "coverage": 0.9659477866061293
+    },
+    {
+      "fold": 3,
+      "n_fit": 2819,
+      "n_calibration": 704,
+      "n_test": 881,
+      "delta": 0.9077572784423822,
+      "coverage": 0.9330306469920545
+    },
+    {
+      "fold": 4,
+      "n_fit": 2819,
+      "n_calibration": 705,
+      "n_test": 880,
+      "delta": 1.1919954299926765,
+      "coverage": 0.9693181818181819
+    }
+  ],
+  "receptor": "craf_model",
+  "n_molecules": 4404
+}

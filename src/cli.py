@@ -75,11 +75,16 @@ STEPS: list[tuple[str, str, str]] = [
      "เตรียมชุดตรวจสมมติฐานจากสารที่มี IC50 วัดจริงทั้งสองเป้าหมาย"),
     ("baselines",  "src.baselines", "ตอนที่ 9 — เลือกสารด้วยวิธีเปรียบเทียบ 5 วิธี บนกลุ่มเดียวกัน"),
     ("evaluate",   "src.evaluate",  "ตอนที่ 10 — ตัดสินด้วยเกณฑ์จากข้างนอก (ฤทธิ์จริง + CRR)"),
+    ("uncertainty", "src.uncertainty",
+     "ตอนที่ 10 — งบประมาณความไม่แน่นอน: noise มาจากไหน และกินกำลังเท่าไร"),
     ("mmp",        "src.mmp",       "ตอนที่ 11 — การแทนที่หมู่ไหนทำให้เลือกจำเพาะดีขึ้น"),
     ("figures",    "src.figures",   "ตอนที่ 12 — สร้างรูปสำหรับโปสเตอร์จากไฟล์ผลลัพธ์จริง"),
     ("dashboard",  "src.dashboard", "ตอนที่ 13 — หน้าเว็บสำรวจผล เปิดได้โดยไม่ต้องต่อเน็ต"),
     ("dude",       "src.dude",      "ตรวจสอบว่า docking แยกสารออกฤทธิ์จากสารหลอกได้จริงไหม"),
     ("admet",      "src.admet",     "ข้อเสนอ 6.1 ข้อ 5 — SwissADME + ProTox เป็นธงเตือน"),
+    ("indices",    "src.selectivity_indices", "เทียบ RSPI กับดัชนีความจำเพาะที่อ้างอิงวรรณกรรมได้"),
+    ("conformal",  "src.conformal", "วัดความครอบคลุม split-conformal บนชุดที่กันไว้ (scaffold hold-out)"),
+    ("al-multiseed", "src.cascade", "ตอนที่ 7 — รัน active learning ซ้ำหลาย seed แล้วรายงานค่าเฉลี่ย + ช่วงความเชื่อมั่น"),
     ("doctor",     "src.cli",       "ตรวจสภาพแวดล้อมของเครื่องนี้ (รันก่อนเริ่มงานบนเครื่องใหม่)"),
 ]
 
@@ -377,6 +382,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
         from .consistency import main as m
         return m(rest)
 
+    if command == "uncertainty":
+        from .uncertainty import main as m
+        return m(list(rest))
+
     if command == "ml-benchmark":
         from .ml_benchmark import main as m
         return m(list(rest))
@@ -391,6 +400,14 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
 
     if command == "admet":
         from .admet import main as m
+        return m(list(rest))
+
+    if command == "indices":
+        from .selectivity_indices import main as m
+        return m(list(rest))
+
+    if command == "conformal":
+        from .conformal import main as m
         return m(list(rest))
 
     if command == "dashboard":
@@ -415,6 +432,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
 
     if command == "cascade":
         from .cascade import main as m
+        return m(list(rest))
+
+    if command == "al-multiseed":
+        from .cascade import main_multiseed as m
         return m(list(rest))
 
     if command == "import-legacy":

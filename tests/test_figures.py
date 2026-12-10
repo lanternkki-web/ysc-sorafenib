@@ -311,15 +311,20 @@ def test_the_figure_inventory_is_exactly_what_the_plan_asks_for():
     """
     รายชื่อรูปทั้งหมด — เทสต์นี้จะแดงถ้ามีคนเพิ่มหรือลบโดยไม่ตั้งใจ
 
-    9 รูปแรกมาจากสเปกเดิม อีก 2 รูปมาจากแผนปรับงาน 30 พ.ย. 2569
+    9 รูปแรกมาจากสเปกเดิม อีก 3 รูปมาจากแผนปรับงาน 30 พ.ย. 2569
       rspi_alpha    กราฟ rho(alpha) — หลักฐานว่าเลือกสูตรจากข้อมูล
       ml_benchmark  เทียบโมเดลสี่ตัว ตามที่อาจารย์ขอให้เพิ่ม XGBoost
       workflow      ผังงานสองแขน สำหรับสไลด์ที่ 7
+
+    อีก 2 รูปมาจากการวางกรอบใหม่ 9 ธ.ค. 2569 (หัวข้อ 4.4.1)
+      uncertainty_budget  แหล่งความคลาดเคลื่อนและสัญญาณที่เหลือ
+      power               กำลังการทดสอบเทียบเพดานข้อมูลสาธารณะ
     """
     assert sorted(FIGURES) == sorted([
         "funnel", "properties", "scores", "pareto", "active_learning",
         "baselines", "evaluation", "mmp", "benchmark",
         "rspi_alpha", "ml_benchmark", "workflow",
+        "uncertainty_budget", "power",
     ]), sorted(FIGURES)
 
 
