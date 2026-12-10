@@ -22,7 +22,19 @@ description: Build, run, dock, and screenshot the ysc-sorafenib pipeline. Use wh
 
 ## Prerequisites
 
-Ubuntu/Debian ไม่ต้องลง apt อะไรเลย — ทุกอย่างมาจาก pip ได้หมด
+**คอนเทนเนอร์คลาวด์ของโครงงานนี้มีแพ็กเกจครบอยู่แล้วใน `python` หลัก**
+(รวม rdkit, meeko, gemmi, crem, dimorphite_dl) ตรวจได้ด้วย
+
+```bash
+python -c "import rdkit,scipy,numpy,pandas,sklearn,yaml,matplotlib,plotly,psutil,pytest,meeko,crem,gemmi,dimorphite_dl;print('all import OK')"
+# all import OK
+```
+
+ถ้าได้ `all import OK` ข้ามขั้นลงแพ็กเกจไปที่หัวข้อ Run ได้เลย ตัวอย่างในไฟล์นี้
+ใช้ `python` ตรง ๆ (ในคอนเทนเนอร์คือ `/usr/local/bin/python`)
+
+**บนเครื่องเปล่า** ที่ไม่มีแพ็กเกจพวกนี้ ให้สร้าง venv ก่อน แล้วอ่านทุกคำสั่ง
+ข้างล่างโดยแทน `python` ด้วย `python`
 
 ```bash
 python3 -m venv .venv
@@ -54,12 +66,18 @@ chmod +x /opt/vina/vina && /opt/vina/vina --version
 driver หา vina จาก `PATH` แล้ว `/opt/vina/vina` เอง ถ้าไม่พบจะข้ามขั้น docking
 แทนที่จะล้ม
 
+> บางแซนด์บ็อกซ์ (รวมคอนเทนเนอร์คลาวด์นี้) บล็อกการดาวน์โหลดไบนารี vina —
+> `curl` ด้านบนถูกปฏิเสธ ขั้น `dock-one` จึงข้ามไปโดยอัตโนมัติ ส่วนขั้น
+> วิเคราะห์ / รูป / dashboard / เทสต์ ยังรันได้ครบ เพราะใช้คะแนน docking ที่
+> commit ไว้แล้ว ไม่ต้อง dock ใหม่ ตัวเลขคะแนน vina ในหัวข้อ Gotchas มาจาก
+> การรันบนเครื่องที่ลง vina ได้
+
 ---
 
 ## Run (ทางของ agent) — ใช้ driver
 
 ```bash
-.venv/bin/python .claude/skills/run-ysc-sorafenib/driver.py smoke
+python .claude/skills/run-ysc-sorafenib/driver.py smoke
 ```
 
 รันครบทั้งห้าขั้นแล้วสรุปเป็นตาราง ใช้เวลาราว **2 นาทีครึ่ง** บนคอนเทนเนอร์เปล่า
@@ -95,7 +113,7 @@ driver หา vina จาก `PATH` แล้ว `/opt/vina/vina` เอง ถ�
 PR ส่วนใหญ่แตะโมดูลเดียว ไม่ต้องรันทั้งท่อ เรียกตรงได้เลย
 
 ```bash
-.venv/bin/python -I - <<'EOF'
+python -I - <<'EOF'
 import sys; sys.path.insert(0, '.')
 from src.db import load_config
 from src.dock import smiles_to_pdbqt
@@ -111,7 +129,7 @@ EOF
 ให้ชี้เข้าสำเนา ถ้าลืม `--out` ไฟล์ผลจริงจะถูกเขียนทับ (ดู Gotchas)
 
 ```bash
-.venv/bin/python -m src.cli uncertainty \
+python -m src.cli uncertainty \
   --config /tmp/ysc-scratch/config.yaml \
   --out /tmp/ysc-scratch/data/processed/uncertainty.json \
   --rounds 200
@@ -128,8 +146,8 @@ git status --porcelain data/processed db figures    # ต้องว่าง
 ## Run (ทางของคน)
 
 ```bash
-.venv/bin/python -m src.cli doctor     # ตรวจสภาพแวดล้อม
-.venv/bin/python -m src.cli status     # ความคืบหน้าของคิว docking
+python -m src.cli doctor     # ตรวจสภาพแวดล้อม
+python -m src.cli status     # ความคืบหน้าของคิว docking
 ```
 
 เปิด dashboard ด้วยการดับเบิลคลิก `figures/dashboard.html` ไม่ต้องต่อเน็ต
@@ -208,7 +226,7 @@ google-chrome --headless --no-sandbox --disable-gpu --hide-scrollbars \
 
 **ตารางสถานะใน `README.md` ล้าสมัย** เขียนว่า `validation-set`, `evaluate`,
 `mmp`, `figures`, `dashboard` ยังไม่ได้รัน แต่ผลของทั้งหมด commit ไว้แล้วใน
-`data/processed/` เช่นเดียวกับ `VERSION` ที่เขียนว่า 931 เทสต์ ตอนนี้มี **1,080**
+`data/processed/` เช่นเดียวกับ `VERSION` ที่เขียนว่า 931 เทสต์ ตอนนี้มี **1,115**
 
 **`uncertainty` ใช้ Monte Carlo** ค่า `required_n` ขยับได้ 1–3 สารต่อการรัน
 เพิ่ม `--rounds` ถ้าต้องการให้นิ่งขึ้น driver ใช้ 200 เพื่อความเร็ว
