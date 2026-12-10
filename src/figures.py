@@ -44,6 +44,13 @@ COLOR_PARENT = "#e67e22"      # ส้ม — ซอราเฟนิบ จุ
 COLOR_FRONT = "#16a085"       # เขียว — Pareto front
 COLOR_MUTED = "#95a5a6"
 
+# ป้ายอังกฤษของแหล่งความคลาดเคลื่อน — รูปต้องไม่พึ่งฟอนต์ไทย
+BUDGET_LABELS = {
+    "docking_seed": "docking stochasticity",
+    "receptor_conformation": "receptor conformation",
+    "surrogate": "surrogate model",
+}
+
 
 @dataclass
 class FigureResult:
@@ -920,6 +927,137 @@ def fig_workflow(ctx: Mapping[str, Path]):
     return fig
 
 
+# ===========================================================================
+# รูปที่ 13 — งบประมาณความไม่แน่นอน
+# ===========================================================================
+
+def fig_uncertainty_budget(ctx: Mapping[str, Path]):
+    """แหล่งความคลาดเคลื่อนกินความแปรปรวนเท่าไร และเหลือสัญญาณเท่าไร"""
+    import matplotlib.pyplot as plt
+
+    data = read_json(ctx["processed"] / "uncertainty.json")
+    sources = [s for s in data.get("sources", []) if s.get("in_budget")]
+    if not sources:
+        raise MissingData("uncertainty.json ยังไม่มีแหล่งความคลาดเคลื่อน")
+
+    sources.sort(key=lambda s: -(s.get("variance_share") or 0.0))
+    names = [BUDGET_LABELS.get(s["name"], s["name"]) for s in sources]
+    shares = [(s.get("variance_share") or 0.0) * 100.0 for s in sources]
+    rels = [s.get("reliability_rspi") or 0.0 for s in sources]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.2, 3.4))
+
+    ax1.barh(range(len(names)), shares,
+             color=[COLOR_VEGFR2, COLOR_CRAF, COLOR_MUTED][:len(names)])
+    for i, v in enumerate(shares):
+        ax1.text(v + 1.5, i, "{:.0f}%".format(v), va="center", fontsize=8)
+    ax1.set_yticks(range(len(names)))
+    ax1.set_yticklabels(names, fontsize=8)
+    ax1.invert_yaxis()
+    ax1.set_xlim(0, 108)
+    ax1.set_xlabel("share of measurement-error variance (%)")
+    ax1.set_title("Where the error comes from", fontsize=10)
+
+    r_x = as_float(data.get("reliability_score"), 0.0)
+    r_y = as_float(data.get("reliability_activity"), 0.0)
+    bars = list(rels) + [r_x, r_y]
+    labels = list(names) + ["all score noise\n(R_x)", "measured activity\n(R_y)"]
+    colors = [COLOR_MUTED] * len(rels) + [COLOR_CRAF, COLOR_PARENT]
+    ax2.bar(range(len(bars)), bars, color=colors)
+    ax2.axhline(1.0, color="black", lw=0.8, ls=":")
+    for i, v in enumerate(bars):
+        ax2.text(i, v + 0.03, "{:.2f}".format(v), ha="center", fontsize=8)
+    ax2.set_xticks(range(len(bars)))
+    ax2.set_xticklabels(labels, fontsize=7, rotation=20, ha="right")
+    ax2.set_ylim(0, 1.18)
+    ax2.set_ylabel("reliability (1 = noise-free)")
+    ax2.set_title("How much signal survives", fontsize=10)
+
+    fig.suptitle("Uncertainty budget for the selectivity test (n={})".format(
+        data.get("n", "?")), fontsize=11)
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
+    return fig
+
+
+# ===========================================================================
+# รูปที่ 14 — กำลังการทดสอบกับเพดานของข้อมูล
+# ===========================================================================
+
+def fig_power(ctx: Mapping[str, Path]):
+    """
+    กำลังการทดสอบเทียบจำนวนสาร — ทั้งที่วัดได้จริงและถ้าวัดได้แม่นสมบูรณ์
+
+    🔴 เส้นตั้งคือเพดานของข้อมูลสาธารณะ (n_public_ceiling จาก uncertainty.json)
+    ไม่ใช่ตัวเลือกของเรา และไม่ใช่เลขที่พิมพ์ลงในโค้ด
+    """
+    import math
+
+    import matplotlib.pyplot as plt
+
+    from .uncertainty import power_at
+
+    data = read_json(ctx["processed"] / "uncertainty.json")
+    scenarios = data.get("scenarios") or []
+    if not scenarios:
+        raise MissingData("uncertainty.json ยังไม่มีตารางสถานการณ์")
+
+    n_used = int(data.get("n") or 0)
+    rho_obs = as_float(data.get("rho_observed"), 0.0)
+    rho_true = as_float(data.get("rho_true"), 0.0)
+    if not (rho_obs and rho_true):
+        raise MissingData("uncertainty.json ไม่มีค่า rho ที่ใช้วาดเส้นกำลัง")
+
+    ns = list(range(10, 401, 2))
+    fig, ax = plt.subplots(figsize=(7.4, 4.0))
+    ax.plot(ns, [power_at(rho_obs, n) for n in ns], color=COLOR_VEGFR2, lw=2,
+            label="as measured, rho = {:+.3f}".format(rho_obs))
+    ax.plot(ns, [power_at(rho_true, n) for n in ns], color=COLOR_CRAF, lw=2,
+            ls="--", label="noise-free estimate, rho = {:+.3f}".format(rho_true))
+
+    ax.axhline(0.80, color="black", lw=0.9, ls=":")
+    ax.text(395, 0.815, "80% power", ha="right", fontsize=8)
+
+    ceiling = int(data.get("n_public_ceiling") or 0)
+    if not ceiling:
+        raise MissingData(
+            "uncertainty.json ไม่มี n_public_ceiling — เลขเพดานข้อมูลสาธารณะ "
+            "ต้องมาจากการนับไฟล์ ETL ไม่ใช่พิมพ์ลงในโค้ด")
+    ax.axvspan(ceiling, 400, color=COLOR_MUTED, alpha=0.18, lw=0)
+    ax.axvline(ceiling, color=COLOR_MUTED, lw=1.4)
+    ax.text(ceiling + 6, 0.93,
+            "no public data beyond n = {}".format(ceiling),
+            fontsize=8, color="#555555")
+
+    # จุดตัด 80% ของเส้น "ถ้าวัดได้แม่นสมบูรณ์" — ข้อสรุปหลักของรูปนี้
+    crossing = next((n for n in ns if power_at(rho_true, n) >= 0.80), None)
+    if crossing is not None and crossing <= 400:
+        ax.plot([crossing], [0.80], "o", color=COLOR_CRAF, ms=7, zorder=5)
+        ax.annotate("perfect measurement\nwould need n = {}".format(crossing),
+                    xy=(crossing, 0.80), xytext=(crossing + 55, 0.62),
+                    fontsize=8, color=COLOR_CRAF,
+                    arrowprops={"arrowstyle": "->", "lw": 0.8,
+                                "color": COLOR_CRAF})
+
+    if n_used:
+        ax.plot([n_used], [power_at(rho_obs, n_used)], "o",
+                color=COLOR_VEGFR2, ms=7, zorder=5)
+        ax.annotate("this study\nn = {}, power = {:.0%}".format(
+                        n_used, power_at(rho_obs, n_used)),
+                    xy=(n_used, power_at(rho_obs, n_used)),
+                    xytext=(n_used + 40, 0.18), fontsize=8,
+                    arrowprops={"arrowstyle": "->", "lw": 0.8})
+
+    ax.set_xlim(10, 400)
+    ax.set_ylim(0, 1.0)
+    ax.set_xlabel("compounds with measured IC50 against both targets")
+    ax.set_ylabel("power to detect the correlation (alpha = 0.05)")
+    ax.set_title("The test cannot reach 80% power with the data that exists",
+                 fontsize=10)
+    ax.legend(fontsize=8, loc="center right")
+    fig.tight_layout()
+    return fig
+
+
 FIGURES: dict[str, tuple[Callable[..., Any], str]] = {
     "funnel": (fig_funnel, "ลำดับการคัดกรองไลบรารี"),
     "properties": (fig_properties, "พื้นที่ทางเคมีของไลบรารี"),
@@ -933,6 +1071,9 @@ FIGURES: dict[str, tuple[Callable[..., Any], str]] = {
     "rspi_alpha": (fig_rspi_alpha, "เลือกค่าถ่วงน้ำหนักของ RSPI จากข้อมูลจริง"),
     "ml_benchmark": (fig_ml_benchmark, "เทียบโมเดลเรียนรู้ของเครื่องสี่ตัว"),
     "workflow": (fig_workflow, "ผังงานสองแขน — ข้อมูลชุดเดียว ตอบสองคำถาม"),
+    "uncertainty_budget": (fig_uncertainty_budget,
+                           "งบประมาณความไม่แน่นอนของการวัดความจำเพาะ"),
+    "power": (fig_power, "กำลังการทดสอบเทียบเพดานของข้อมูลสาธารณะ"),
 }
 
 

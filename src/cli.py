@@ -75,6 +75,8 @@ STEPS: list[tuple[str, str, str]] = [
      "เตรียมชุดตรวจสมมติฐานจากสารที่มี IC50 วัดจริงทั้งสองเป้าหมาย"),
     ("baselines",  "src.baselines", "ตอนที่ 9 — เลือกสารด้วยวิธีเปรียบเทียบ 5 วิธี บนกลุ่มเดียวกัน"),
     ("evaluate",   "src.evaluate",  "ตอนที่ 10 — ตัดสินด้วยเกณฑ์จากข้างนอก (ฤทธิ์จริง + CRR)"),
+    ("uncertainty", "src.uncertainty",
+     "ตอนที่ 10 — งบประมาณความไม่แน่นอน: noise มาจากไหน และกินกำลังเท่าไร"),
     ("mmp",        "src.mmp",       "ตอนที่ 11 — การแทนที่หมู่ไหนทำให้เลือกจำเพาะดีขึ้น"),
     ("figures",    "src.figures",   "ตอนที่ 12 — สร้างรูปสำหรับโปสเตอร์จากไฟล์ผลลัพธ์จริง"),
     ("dashboard",  "src.dashboard", "ตอนที่ 13 — หน้าเว็บสำรวจผล เปิดได้โดยไม่ต้องต่อเน็ต"),
@@ -376,6 +378,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
     if command == "consistency":
         from .consistency import main as m
         return m(rest)
+
+    if command == "uncertainty":
+        from .uncertainty import main as m
+        return m(list(rest))
 
     if command == "ml-benchmark":
         from .ml_benchmark import main as m
