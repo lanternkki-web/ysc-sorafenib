@@ -3,7 +3,7 @@ title: "Ensemble ranking-stability ฝั่ง VEGFR2 — แผนการท
 type: plan
 created: 2026-12-10
 updated: 2026-12-10
-status: draft
+status: pre-registered
 author: mixed
 design: "[[ensemble-ranking-stability-design]]"
 ---
