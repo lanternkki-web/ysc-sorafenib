@@ -77,6 +77,8 @@ class EvaluationReport:
     n_validation: int = 0
     n_strict: int = 0
     spearman_rspi: Interval | None = None
+    #: ผลรอง (post-hoc) — สูตรหลักที่ใช้เรียงอันดับตั้งแต่ ธ.ค. 2569
+    spearman_rspi_pw: Interval | None = None
     spearman_craf_only: Interval | None = None
     recall: dict[str, dict[int, Interval]] = field(default_factory=dict)
     #: CRR ตัวหลัก = ดัชนี Kuncheva (2007) ซึ่งหักค่าบังเอิญออกแล้ว
@@ -384,7 +386,7 @@ def load_scored_validation(
     ถ้าสร้างสเกลใหม่จากสารชุดนี้เอง ค่าที่ได้จะไม่ใช่สเกลเดียวกับตอนที่ 8
     แล้วการสรุปว่า "RSPI ทำนายฤทธิ์จริงได้" จะไม่ครอบคลุมถึงอนุพันธ์
     """
-    from .rank import rspi, to_percentiles
+    from .rank import rspi, rspi_potency_weighted, to_percentiles
     from .rank_results import load_affinities
 
     # 🔴 seed เดียวกับขั้นจัดอันดับ ไม่งั้นสเกลเปอร์เซ็นไทล์ของสองขั้นไม่ตรงกัน
@@ -436,6 +438,7 @@ def load_scored_validation(
             "percentile_craf": pct_craf[i],
             "percentile_vegfr2": pct_vegfr2[i],
             "rspi": rspi(pct_craf[i], pct_vegfr2[i]),
+            "rspi_pw": rspi_potency_weighted(pct_craf[i], pct_vegfr2[i]),
         })
     return out
 
@@ -454,9 +457,11 @@ def ranking_positions(
 def evaluate_hypothesis(
     scored: Sequence[Mapping[str, Any]], config: Mapping[str, Any],
     strict_only: bool = True,
-) -> tuple[Interval, Interval, int]:
+) -> tuple[Interval, Interval, int, Interval]:
     """
     สมมติฐาน 3.1 — RSPI ต้องสัมพันธ์ทางบวกกับ ΔpIC50 ที่วัดจริง
+
+    คืน (RSPI สูตรผลต่าง = ผลหลัก, C-RAF อย่างเดียว, n, PW-RSPI = ผลรอง)
 
     เทียบกับ "เปอร์เซ็นไทล์ C-RAF อย่างเดียว" ไปด้วย เพื่อตอบคำถามว่า
     การรวมสองเป้าหมายเข้าด้วยกันช่วยอะไรจริงไหม ถ้าใช้ C-RAF อย่างเดียว
@@ -469,10 +474,15 @@ def evaluate_hypothesis(
     use = [r for r in scored if r["strict"]] if strict_only else list(scored)
     rspi_pairs = [(r["rspi"], r["delta_pIC50"]) for r in use]
     craf_pairs = [(r["percentile_craf"], r["delta_pIC50"]) for r in use]
+    # 🔴 สูตรหลักที่ใช้เรียงอันดับเปลี่ยนเป็น PW-RSPI แล้ว แต่ข้อ 3.1
+    # ลงทะเบียนไว้ด้วยสูตรผลต่าง จึงยังรายงานสูตรผลต่างเป็นผลหลัก
+    # และรายงาน PW-RSPI คู่กันในฐานะผลรอง (post-hoc) ห้ามสลับที่กัน
+    pw_pairs = [(r.get("rspi_pw", r["rspi"]), r["delta_pIC50"]) for r in use]
 
     return (bootstrap_ci(rspi_pairs, spearman, rounds, seed),
             bootstrap_ci(craf_pairs, spearman, rounds, seed + 1),
-            len(use))
+            len(use),
+            bootstrap_ci(pw_pairs, spearman, rounds, seed))
 
 
 def _order_by_score(score):
@@ -483,14 +493,17 @@ def _order_by_score(score):
     return ranker
 
 
-def _order_pareto(sora_craf: float, sora_vegfr2: float):
+def _order_pareto(sora_craf: float, sora_vegfr2: float,
+                  rspi_variant_name: str | None = None):
     """
     ลำดับของวิธีเรา — ต้องเหมือนกับที่ rank_results ใช้จัดตารางอันดับ
 
     ตัวที่ผ่านเงื่อนไขขึ้นก่อน เรียงตามชั้น Pareto แล้ว crowding
     ตัวที่ไม่ผ่านต่อท้าย เรียงตาม RSPI พร้อมตัวตัดสินเสมอ
     """
-    from .rank import rank_molecules, rspi_ordered
+    from .rank import rank_molecules, rspi_variant
+
+    sort_key = rspi_variant(rspi_variant_name)[1]
 
     def ranker(sample, rng):
         mols = rank_molecules([float(r["percentile_craf"]) for r in sample],
@@ -500,8 +513,8 @@ def _order_pareto(sora_craf: float, sora_vegfr2: float):
             range(len(sample)),
             key=lambda i: (mols[i].front_rank == 0, mols[i].front_rank,
                            -mols[i].crowding,
-                           -rspi_ordered(mols[i].percentile_craf,
-                                         mols[i].percentile_vegfr2)))
+                           *sort_key(mols[i].percentile_craf,
+                                     mols[i].percentile_vegfr2)))
         return [str(sample[i]["inchikey"]) for i in order]
     return ranker
 
@@ -557,6 +570,8 @@ def evaluate_recall(
     แล้ววัดว่าหยิบสารที่ "เลือกจำเพาะจริง" ติดมากี่ตัว
     ไม่มีวิธีไหนเห็นค่า ΔpIC50 ตอนจัดอันดับ
     """
+    from .rank import rspi_variant
+
     acfg = config["analysis"]
     k_values = [int(k) for k in acfg["k_values"]]
     rounds = int(acfg["bootstrap_rounds"])
@@ -567,8 +582,14 @@ def evaluate_recall(
     if not use:
         return {}
 
+    # baseline "rspi_only" ใช้สูตรเดียวกับที่ config เลือกไปเรียงอันดับ
+    rspi_variant_name = (acfg.get("rspi") or {}).get("variant")
+    rspi_value = rspi_variant(rspi_variant_name)[0]
+
     rankers: dict[str, Any] = {
-        "rspi_only": _order_by_score(lambda r: float(r["rspi"])),
+        "rspi_only": _order_by_score(
+            lambda r: rspi_value(float(r["percentile_craf"]),
+                                 float(r["percentile_vegfr2"]))),
         "craf_only": _order_by_score(lambda r: float(r["percentile_craf"])),
         "vegfr2_only": _order_by_score(
             lambda r: -float(r["percentile_vegfr2"])),
@@ -579,7 +600,8 @@ def evaluate_recall(
     # ที่ตัดสินด้วยเกณฑ์เป็นกลาง ถ้าไม่มีวิธีเราอยู่ ก็แปลว่าทั้งโครงงาน
     # ไม่เคยวัดวิธีของตัวเองด้วยเกณฑ์ที่ไม่ได้นิยามเองเลยสักครั้ง
     if sora_craf is not None and sora_vegfr2 is not None:
-        rankers["pareto"] = _order_pareto(sora_craf, sora_vegfr2)
+        rankers["pareto"] = _order_pareto(sora_craf, sora_vegfr2,
+                                          rspi_variant_name)
         rankers["constraint_only"] = _order_constraint_only(
             sora_craf, sora_vegfr2)
     if any(r.get("smiles") for r in use):
@@ -755,6 +777,12 @@ def format_report(report: EvaluationReport, config: Mapping[str, Any]) -> str:
                   "",
                   "  Spearman rho (RSPI vs ΔpIC50)      {}".format(s.text()),
                   "  n = {}".format(s.n)]
+        if report.spearman_rspi_pw is not None:
+            w = report.spearman_rspi_pw
+            lines.append(
+                "  ผลรอง: PW-RSPI (สูตรหลักที่ใช้เรียงอันดับ) {}".format(w.text()))
+            lines.append(
+                "         🔴 post-hoc — ข้อ 3.1 ลงทะเบียนด้วยสูตรผลต่าง")
         if report.spearman_craf_only is not None:
             c = report.spearman_craf_only
             lines.append(
@@ -837,6 +865,7 @@ def write_report(report: EvaluationReport, path: str | Path) -> Path:
         "n_validation": report.n_validation,
         "n_strict": report.n_strict,
         "spearman_rspi": pack(report.spearman_rspi),
+        "spearman_rspi_pw": pack(report.spearman_rspi_pw),
         "spearman_craf_only": pack(report.spearman_craf_only),
         "recall": {name: {str(k): asdict(iv) for k, iv in ks.items()}
                    for name, ks in report.recall.items()},
@@ -890,8 +919,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         report.n_validation = len(scored)
         report.n_strict = sum(1 for r in scored if r["strict"])
 
-        rspi_iv, craf_iv, n_used = evaluate_hypothesis(
+        rspi_iv, craf_iv, n_used, pw_iv = evaluate_hypothesis(
             scored, config, strict_only)
+        report.spearman_rspi_pw = pw_iv
         report.spearman_rspi = rspi_iv
         report.spearman_craf_only = craf_iv
         # เปอร์เซ็นไทล์ของซอราเฟนิบ จำเป็นสำหรับวิธีเราและ constraint_only

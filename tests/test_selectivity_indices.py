@@ -143,7 +143,8 @@ def test_rspi_row_uses_the_same_number_as_hypothesis_3_1():
 
     scored = _scored()
     cfg = _config()
-    rspi_iv, _craf_iv, _n = evaluate_hypothesis(scored, cfg, strict_only=True)
+    rspi_iv, _craf_iv, _n, _pw = evaluate_hypothesis(scored, cfg,
+                                                     strict_only=True)
     table = si.compare_indices(scored, cfg)
     assert table["indices"]["rspi"]["strict"].value == pytest.approx(rspi_iv.value)
 

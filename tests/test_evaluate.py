@@ -287,7 +287,7 @@ def test_random_scores_give_no_correlation():
     """🔴 คะแนนที่ไม่เกี่ยวกับฤทธิ์จริง ต้องได้ช่วงความเชื่อมั่นที่คร่อมศูนย์"""
     from src.evaluate import evaluate_hypothesis
 
-    rspi_iv, _craf_iv, n = evaluate_hypothesis(_random_scored(), CONFIG)
+    rspi_iv, _craf_iv, n, _pw = evaluate_hypothesis(_random_scored(), CONFIG)
     assert n == 60
     assert not rspi_iv.excludes_zero, (
         "ข้อมูลสุ่มไม่ควรให้สหสัมพันธ์ที่มีนัยสำคัญ "
@@ -330,7 +330,7 @@ def test_perfect_predictor_is_detected():
             "percentile_craf": float(i), "percentile_vegfr2": 0.0,
             "rspi": float(i), "delta_pIC50": float(i), "strict": True,
         })
-    rspi_iv, _c, _n = evaluate_hypothesis(rows, CONFIG)
+    rspi_iv, _c, _n, _pw = evaluate_hypothesis(rows, CONFIG)
     assert rspi_iv.value == pytest.approx(1.0)
     assert rspi_iv.excludes_zero
 
