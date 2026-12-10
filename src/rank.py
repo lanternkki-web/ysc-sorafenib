@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 Point = tuple[float, float]
 
@@ -108,8 +108,54 @@ def rspi(percentile_craf: float, percentile_vegfr2: float) -> float:
 
     🔴 ต้องระบุในรายงานว่านี่เป็นดัชนีเชิงคำนวณ ไม่ใช่อัตราส่วนความแรงจริง
     เพราะ percentile เป็นอันดับ ไม่ใช่ปริมาณที่ลบกันแล้วมีหน่วยทางเคมี
+
+    🔴 ตั้งแต่ ธ.ค. 2569 นี่ไม่ใช่สูตรหลักอีกแล้ว — สูตรหลักคือ
+    rspi_potency_weighted() ฟังก์ชันนี้เก็บไว้เพราะเป็นสูตรที่
+    *ลงทะเบียนไว้ล่วงหน้า* ในข้อเสนอข้อ 6.3.3 จึงต้องรายงานคู่กันเสมอ
     """
     return percentile_craf - percentile_vegfr2
+
+
+def rspi_potency_weighted(percentile_craf: float,
+                          percentile_vegfr2: float) -> float:
+    """
+    Potency-weighted RSPI — สูตรหลักของการจัดอันดับ (ธ.ค. 2569)
+
+        PW-RSPI = (C / 100)² · (100 − V)
+
+    เมื่อ C = percentile_CRAF และ V = percentile_VEGFR2
+    (เปอร์เซ็นไทล์ทั้งคู่นิยามแบบ "ยิ่งสูงยิ่งจับแน่น" ตาม to_percentile())
+
+    ค่าอยู่ในช่วง 0 ถึง 100 ยิ่งสูงยิ่งดี เหมือน RSPI เดิม
+
+    ทำไมต้องเปลี่ยนจากผลต่าง
+    ------------------------------------------------------------------
+    RSPI เดิมเป็น *ผลต่าง* จึงให้น้ำหนักสองเป้าหมายเท่ากันพอดี คู่ที่
+    เลื่อนขึ้นพร้อมกันจะหักล้างกันหมด (90, 80) กับ (30, 20) ได้ค่าเท่ากัน
+    ทั้งที่ตัวแรกจับ C-RAF แน่นกว่ามาก — เป็นข้อที่อาจารย์ที่ปรึกษาทักไว้
+    ตั้งแต่ 30 พ.ย. 2569 (ดู src/rspi_alpha.py)
+
+    สูตรใหม่เป็น *ผลคูณ* จึงต้องดีทั้งสองด้านพร้อมกัน
+
+        (90, 80) -> 0.81 · 20 = 16.2       (30, 20) -> 0.09 · 80 =  7.2
+        สูตรเดิมให้ 10 เท่ากันทั้งคู่
+
+    และกำลังสองที่ฝั่ง C-RAF คือการประกาศชัดว่า "ฤทธิ์ต่อ C-RAF สำคัญกว่า
+    การเลี่ยง VEGFR2" ซึ่งเป็นการถ่วงน้ำหนักที่ *เห็นได้* ต่างจากสูตรเดิม
+    ที่ถ่วง 0.5 : 0.5 อยู่โดยไม่ได้ประกาศ
+
+    🔴 สิ่งที่ยังเหมือนเดิม — ต้องเขียนในเล่ม
+    ------------------------------------------------------------------
+    1. ยังเป็นดัชนีเชิงคำนวณจากอันดับ ไม่ใช่อัตราส่วนความแรงจริง
+    2. เป็นฟังก์ชันที่ "เพิ่มตาม C และลดตาม V" เหมือนสูตรเดิม จึง
+       **ไม่เปลี่ยนชั้น Pareto เลย** จุดที่ถูกครอบงำก่อนหน้านี้ยังถูก
+       ครอบงำอยู่ สูตรนี้เปลี่ยนเฉพาะการเรียงลำดับภายในชั้นเดียวกัน
+    3. สูตรนี้ถูกเปลี่ยน *หลัง* เห็นผลสมมติฐาน 3.1 แล้ว จึงต้องรายงาน
+       ผลของสูตรเดิมคู่กันเสมอ ห้ามรายงานเฉพาะสูตรใหม่
+    """
+    c = float(percentile_craf)
+    v = float(percentile_vegfr2)
+    return (c / 100.0) ** 2 * (100.0 - v)
 
 
 #: ตัวหารของตัวตัดสินเสมอ ยิ่งใหญ่ ตัวแก้ไขยิ่งเล็ก
@@ -157,6 +203,101 @@ def rspi_ordered(percentile_craf: float, percentile_vegfr2: float) -> float:
     v = float(percentile_vegfr2)
     direction = 2 * (c >= v) - 1
     return (c - v) + direction * max(c, v) / TIE_BREAK_SCALE
+
+
+def rspi_sort_key(percentile_craf: float,
+                  percentile_vegfr2: float) -> tuple[float, float]:
+    """
+    คีย์เรียงลำดับของสูตรเดิม — เรียง **จากน้อยไปมาก** แล้วได้ดีที่สุดขึ้นก่อน
+
+        key = (−RSPI, −ตัวตัดสินเสมอ)
+
+    ให้ลำดับเดียวกับ −rspi_ordered() ทุกกรณี แต่เป็นคีย์สองชั้น
+    จึงไม่ต้องพึ่งว่าตัวตัดสินเสมอเล็กพอที่จะไม่กลืนความต่างจริง
+    """
+    c = float(percentile_craf)
+    v = float(percentile_vegfr2)
+    direction = 2 * (c >= v) - 1
+    return (-(c - v), -direction * max(c, v))
+
+
+def rspi_pw_sort_key(percentile_craf: float,
+                     percentile_vegfr2: float) -> tuple[float, float]:
+    """
+    คีย์เรียงลำดับของสูตรหลัก — เรียง **จากน้อยไปมาก** แล้วได้ดีที่สุดขึ้นก่อน
+
+        key = (−PW-RSPI, −C)
+
+    ชั้นแรกคือค่าดัชนี ชั้นสองคือตัวตัดสินเสมอ: เมื่อ PW-RSPI เท่ากันเป๊ะ
+    เลือกตัวที่เปอร์เซ็นไทล์ C-RAF สูงกว่า ด้วยเหตุผลเดียวกับสูตรเดิม
+    คือเมื่อความจำเพาะเท่ากัน นักเคมียาเลือกตัวที่แรงกว่า
+
+    🔴 ทำไมเป็นคีย์สองชั้น ไม่ใช่บวกตัวแก้ไขจิ๋ว ๆ แบบ rspi_ordered()
+    ------------------------------------------------------------------
+    สูตรเดิมบวก max(C,V)/1,000,000 ได้ (ใหญ่สุด 0.0001) เพราะช่องว่าง
+    ที่เล็กที่สุดระหว่างค่า RSPI ที่ไม่เท่ากันในข้อมูลชุดนี้คือ 0.01
+    ห่างกัน 100 เท่า ตัวแก้ไขจึงไม่มีวันกลืนความต่างจริง
+
+    สูตรใหม่ทำแบบนั้น **ไม่ได้** วัดจริงบนข้อมูล 3,323 โมเลกุล ช่องว่าง
+    ที่เล็กที่สุดระหว่างค่า PW-RSPI ที่ไม่เท่ากันคือ 2.13 × 10⁻⁷
+    ซึ่ง *เล็กกว่า* ตัวแก้ไข 0.0001 ถึง 470 เท่า ถ้าบวกเข้าไปตรง ๆ
+    ตัวแก้ไขจะสลับอันดับของโมเลกุลที่ค่าต่างกันจริง — บั๊กที่มองไม่เห็น
+    จากไฟล์ผล คีย์สองชั้นตัดปัญหานี้ทิ้งทั้งหมด
+
+    ทำไมสูตรใหม่มีค่าชนกันน้อยกว่า วัดจริงบนข้อมูลชุดเดียวกัน
+    ------------------------------------------------------------------
+        สูตรเดิม (ผลต่าง)   ชนกันเป๊ะ 1,279 ตัว (38.5%)
+        สูตรใหม่ (ผลคูณ)      ชนกันเป๊ะ   279 ตัว (8.4%)
+    ส่วน 260 ตัวที่ (C, V) เท่ากันทั้งคู่ ไม่มีฟังก์ชันใดของสองค่านี้
+    แยกออกได้ จึงเป็นขีดสูงสุด ที่เหลืออีก 19 ตัวคือคู่ที่คนละ (C, V)
+    แต่ผลคูณบังเอิญเท่ากัน ซึ่งคีย์ชั้นสองแยกออก
+    """
+    c = float(percentile_craf)
+    return (-rspi_potency_weighted(c, percentile_vegfr2), -c)
+
+
+#: สูตร RSPI ที่เลือกได้ — คีย์นี้คือค่าที่ใส่ใน config analysis.rspi.variant
+#:
+#: ทูเพิลคือ (ฟังก์ชันค่าที่รายงาน, ฟังก์ชันคีย์เรียงลำดับ, คำอธิบาย)
+#:
+#: 🔴 "difference" คือสูตรที่ลงทะเบียนไว้ล่วงหน้าในข้อเสนอข้อ 6.3.3
+#:    "potency_weighted" คือสูตรหลักตั้งแต่ ธ.ค. 2569
+#:    ทั้งคู่ต้องคำนวณและรายงานเสมอ config เลือกแค่ว่าตัวไหนใช้ *เรียงอันดับ*
+RSPI_VARIANTS: dict[str, tuple[Callable[[float, float], float],
+                               Callable[[float, float], tuple[float, float]],
+                               str]] = {
+    "difference": (rspi, rspi_sort_key,
+                   "RSPI = C − V (สูตรที่ลงทะเบียนไว้ ข้อ 6.3.3)"),
+    "potency_weighted": (rspi_potency_weighted, rspi_pw_sort_key,
+                         "PW-RSPI = (C/100)²·(100 − V) (สูตรหลัก ธ.ค. 2569)"),
+}
+
+#: สูตรที่ใช้เมื่อไม่ได้ระบุใน config
+DEFAULT_RSPI_VARIANT = "potency_weighted"
+
+
+def rspi_variant(name: str | None = None):
+    """
+    คืน (ฟังก์ชันค่าที่รายงาน, ฟังก์ชันค่าที่ใช้เรียง, คำอธิบาย) ของสูตรที่เลือก
+
+    ชื่อที่ไม่รู้จักให้ error ที่บอกตัวเลือกทั้งหมด ไม่ใช่เงียบ ๆ ตกไปใช้
+    ค่าเริ่มต้น เพราะพิมพ์ชื่อสูตรผิดแล้วได้อันดับคนละชุดคือความผิดพลาด
+    ที่มองไม่เห็นจากไฟล์ผล
+    """
+    key = DEFAULT_RSPI_VARIANT if name is None else str(name)
+    if key not in RSPI_VARIANTS:
+        raise ValueError(
+            "ไม่รู้จักสูตร RSPI {!r} — ที่มี: {}".format(
+                key, ", ".join(sorted(RSPI_VARIANTS))))
+    return RSPI_VARIANTS[key]
+
+
+def rspi_variant_from_config(config: Mapping[str, Any] | None):
+    """อ่านชื่อสูตรจาก config analysis.rspi.variant แล้วคืนเหมือน rspi_variant()"""
+    name = None
+    if config:
+        name = ((config.get("analysis") or {}).get("rspi") or {}).get("variant")
+    return rspi_variant(name)
 
 
 def passes_constraints(
@@ -415,6 +556,9 @@ class RankedMolecule:
     percentile_craf: float
     percentile_vegfr2: float
     rspi: float
+    #: 🔴 คำนวณทั้งสองสูตรเสมอ ไม่ว่า config จะเลือกตัวไหนไปเรียงอันดับ
+    #: เพราะสูตรเดิมถูกลงทะเบียนไว้ล่วงหน้า จึงต้องรายงานคู่กันตลอด
+    rspi_pw: float
     passes: bool
     front_rank: int = 0          # 1 = Pareto front ชั้นแรก, 0 = ไม่ได้จัด
     crowding: float = 0.0
@@ -445,6 +589,7 @@ def rank_molecules(
             percentile_craf=float(c),
             percentile_vegfr2=float(v),
             rspi=rspi(float(c), float(v)),
+            rspi_pw=rspi_potency_weighted(float(c), float(v)),
             passes=passes_constraints(float(c), float(v),
                                       reference_craf, reference_vegfr2),
         )
@@ -464,7 +609,8 @@ def rank_molecules(
     return molecules
 
 
-def select_top_k(molecules: Sequence[RankedMolecule], k: int) -> list[int]:
+def select_top_k(molecules: Sequence[RankedMolecule], k: int,
+                 variant: str | None = None) -> list[int]:
     """
     เลือก K ตัวแรกตามกลไก NSGA-II
 
@@ -475,11 +621,12 @@ def select_top_k(molecules: Sequence[RankedMolecule], k: int) -> list[int]:
     คืนดัชนีของโมเลกุล (อ้างอิง index ในรายการต้นฉบับ)
     """
     ranked = [m for m in molecules if m.front_rank > 0]
-    # 🔴 เรียงด้วย rspi_ordered ไม่ใช่ rspi ดิบ
-    # ถ้าใช้ rspi ดิบ ตัวที่ค่าชนกันเป๊ะจะเรียงตามลำดับที่บังเอิญใส่เข้ามา
+    # 🔴 เรียงด้วยคีย์ของสูตรที่เลือก ไม่ใช่ค่า RSPI ดิบ
+    # ถ้าใช้ค่าดิบ ตัวที่ค่าชนกันเป๊ะจะเรียงตามลำดับที่บังเอิญใส่เข้ามา
+    sort_key = rspi_variant(variant)[1]
     ranked.sort(key=lambda m: (
         m.front_rank, -m.crowding,
-        -rspi_ordered(m.percentile_craf, m.percentile_vegfr2)))
+        *sort_key(m.percentile_craf, m.percentile_vegfr2)))
     return [m.index for m in ranked[:k]]
 
 

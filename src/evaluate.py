@@ -79,7 +79,14 @@ class EvaluationReport:
     spearman_rspi: Interval | None = None
     spearman_craf_only: Interval | None = None
     recall: dict[str, dict[int, Interval]] = field(default_factory=dict)
+    #: CRR ตัวหลัก = ดัชนี Kuncheva (2007) ซึ่งหักค่าบังเอิญออกแล้ว
     crr: dict[str, Interval] = field(default_factory=dict)
+    #: สัดส่วนซ้ำดิบ |A ∩ B| / K ตามสูตรที่ลงทะเบียนไว้ — รายงานคู่กันเสมอ
+    crr_raw: dict[str, Interval] = field(default_factory=dict)
+    #: Rank-Biased Overlap (Webber, Moffat & Zobel 2010) — เห็น "ตำแหน่ง" ด้วย
+    crr_rbo: dict[str, Interval] = field(default_factory=dict)
+    #: ค่าที่คาดว่าจะซ้ำกันเองโดยบังเอิญ = K/N ใช้อ่าน crr_raw ให้ถูก
+    crr_chance: dict[str, float] = field(default_factory=dict)
     borda: list[tuple[str, int]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -380,8 +387,10 @@ def load_scored_validation(
     from .rank import rspi, to_percentiles
     from .rank_results import load_affinities
 
-    craf = load_affinities(db, craf_receptor)
-    vegfr2 = load_affinities(db, vegfr2_receptor)
+    # 🔴 seed เดียวกับขั้นจัดอันดับ ไม่งั้นสเกลเปอร์เซ็นไทล์ของสองขั้นไม่ตรงกัน
+    dock_seed = (config.get("docking") or {}).get("seed")
+    craf = load_affinities(db, craf_receptor, dock_seed)
+    vegfr2 = load_affinities(db, vegfr2_receptor, dock_seed)
 
     ref_craf = [v["affinity"] for v in craf.values()
                 if v["source"] == "reference"]
@@ -609,11 +618,42 @@ def evaluate_recall(
     return out
 
 
-def evaluate_crr(
-    db, config: Mapping[str, Any]
-) -> tuple[dict[str, Interval], list[str]]:
+@dataclass
+class CrrResult:
+    """ผลความคงเส้นคงวาข้ามโครงสร้าง — สามตัววัดบนรายชื่อคู่เดียวกัน"""
+    kuncheva: dict[str, Interval] = field(default_factory=dict)
+    raw: dict[str, Interval] = field(default_factory=dict)
+    rbo: dict[str, Interval] = field(default_factory=dict)
+    chance: dict[str, float] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+
+
+def evaluate_crr(db, config: Mapping[str, Any]) -> CrrResult:
     """
     CRR — อันดับเปลี่ยนไปแค่ไหนเมื่อเปลี่ยนโครงสร้างโปรตีน
+
+    🔴 ตัววัดหลักคือดัชนี Kuncheva ไม่ใช่สัดส่วนซ้ำดิบ (ธ.ค. 2569)
+    ------------------------------------------------------------------
+    สูตรที่เขียนไว้ในข้อเสนอคือ CRR = |A ∩ B| / K ซึ่งเป็นสูตรที่ตั้งขึ้นเอง
+    และ **ไม่หักส่วนที่สองรายชื่อบังเอิญซ้ำกันเอง** ออก สองชุดที่สุ่มล้วน ๆ
+    จึงได้คะแนนบวกเสมอ อ่านแล้วเหมือนมีความคงเส้นคงวาทั้งที่ไม่มีเลย
+
+    ตัววัดหลักจึงเปลี่ยนเป็นดัชนีความเสถียรของ Kuncheva ซึ่งเป็นสูตรที่
+    ตีพิมพ์และอ้างอิงได้ หักค่าบังเอิญออกแล้ว (0 = เท่ากับการสุ่ม)
+
+        Kuncheva, L.I. (2007) "A stability index for feature selection",
+        Proc. IASTED Int. Conf. on Artificial Intelligence and Applications,
+        Innsbruck, pp. 390–395.
+
+    และรายงาน Rank-Biased Overlap คู่กัน เพราะทั้ง CRR และ Kuncheva วัดจาก
+    "เซต" เท่านั้น สองรายชื่อที่สมาชิกชุดเดียวกันแต่สลับตำแหน่งกันหมด
+    จะได้คะแนนเท่ากับรายชื่อที่เหมือนกันทุกตำแหน่ง RBO เห็นข้อนี้
+
+        Webber, W., Moffat, A. & Zobel, J. (2010) "A similarity measure for
+        indefinite rankings", ACM TOIS 28(4):20. doi:10.1145/1852102.1852106
+
+    สัดส่วนซ้ำดิบยังคำนวณและเขียนลงไฟล์ในชื่อ crr_raw เพราะเป็นสูตรที่
+    ลงทะเบียนไว้ล่วงหน้า ห้ามเปลี่ยนตัววัดแล้วรายงานเฉพาะตัวใหม่
 
     ทำได้เฉพาะเป้าหมายที่มีโครงสร้างสองชุดที่ใช้ dock ได้จริง
     ถ้าไม่มี คืนผลว่าง พร้อมหมายเหตุ ไม่ใช่โยน error
@@ -624,7 +664,8 @@ def evaluate_crr(
 
     acfg = config["analysis"]
     k_values = [int(k) for k in acfg["k_values"]]
-    notes: list[str] = []
+    result = CrrResult()
+    notes = result.notes
     receptors = config.get("receptors") or {}
 
     pairs: dict[str, dict[int, str]] = {}
@@ -635,7 +676,6 @@ def evaluate_crr(
             continue
         pairs.setdefault(target, {})[which] = name
 
-    out: dict[str, Interval] = {}
     for target, by_set in sorted(pairs.items()):
         if 1 not in by_set or 2 not in by_set:
             if target in ("CRAF", "VEGFR2"):
@@ -662,13 +702,27 @@ def evaluate_crr(
 
         rank_a = ranking_positions(base_rows)
         rank_b = ranking_positions(alt_rows)
+        # รายชื่อ K อันดับแรก "เรียงตามอันดับ" — RBO ต้องเห็นตำแหน่ง
+        order_a = [r["molecule_id"] for r in base_rows]
+        order_b = [r["molecule_id"] for r in alt_rows]
+        n_pool = min(len(rank_a), len(rank_b))
         for k in k_values:
-            value = consistent_ranking_rate(rank_a, rank_b, k)
-            out["{}@{}".format(target, k)] = Interval(
-                value, value, value, min(len(rank_a), len(rank_b)))
+            key = "{}@{}".format(target, k)
+            raw = consistent_ranking_rate(rank_a, rank_b, k)
+            result.raw[key] = Interval(raw, raw, raw, n_pool)
+            result.chance[key] = chance_overlap(k, n_pool)
+            overlap = round(raw * min(k, n_pool))
+            try:
+                idx = kuncheva_index(overlap, min(k, n_pool), n_pool)
+            except SetupError as exc:
+                notes.append("{}: วัดดัชนี Kuncheva ไม่ได้ — {}".format(key, exc))
+            else:
+                result.kuncheva[key] = Interval(idx, idx, idx, n_pool)
+            rbo = rank_biased_overlap(order_a[:k], order_b[:k])
+            result.rbo[key] = Interval(rbo, rbo, rbo, n_pool)
         notes.append("{}: เทียบ {} กับ {}".format(
             target, by_set[1], by_set[2]))
-    return out, notes
+    return result
 
 
 def rank_methods_by(
@@ -736,12 +790,27 @@ def format_report(report: EvaluationReport, config: Mapping[str, Any]) -> str:
                   "  เส้นฐาน 'random' คือค่าคาดหวังจากการสุ่ม (K/N)",
                   "  วิธีที่ไม่ชนะเส้นนี้อย่างชัดเจน ถือว่าไม่มีประโยชน์", ""]
 
-    if report.crr:
+    if report.crr or report.crr_raw:
         lines += ["-" * 74,
-                  "CRR — สัดส่วนของ K อันดับแรกที่ยังอยู่เมื่อเปลี่ยนโครงสร้าง", ""]
-        for key in sorted(report.crr):
-            lines.append("  {:<26}{:>10.1%}".format(key, report.crr[key].value))
-        lines.append("")
+                  "ความคงเส้นคงวาของอันดับเมื่อเปลี่ยนโครงสร้างโปรตีน", "",
+                  "  {:<16}{:>12}{:>12}{:>12}{:>12}".format(
+                      "", "Kuncheva", "ซ้ำดิบ", "บังเอิญ", "RBO")]
+        for key in sorted(report.crr_raw or report.crr):
+            def _v(d, fmt="{:>12.3f}"):
+                iv = d.get(key)
+                return "-" * 12 if iv is None else fmt.format(iv.value)
+            chance = report.crr_chance.get(key)
+            lines.append("  {:<16}{}{}{}{}".format(
+                key, _v(report.crr),
+                _v(report.crr_raw, "{:>12.1%}"),
+                "-" * 12 if chance is None else "{:>12.1%}".format(chance),
+                _v(report.crr_rbo)))
+        lines += ["",
+                  "  Kuncheva = ตัววัดหลัก หักค่าบังเอิญแล้ว (0 = เท่าการสุ่ม)",
+                  "  ซ้ำดิบ = |A ∩ B| / K ตามสูตรที่ลงทะเบียนไว้ ต้องอ่านเทียบ"
+                  "คอลัมน์ 'บังเอิญ'",
+                  "  RBO = เห็นตำแหน่งในอันดับด้วย ไม่ใช่แค่ว่าซ้ำกันเป็นเซต",
+                  ""]
     for note in report.notes:
         lines.append("  หมายเหตุ: {}".format(note))
     if report.notes:
@@ -772,6 +841,9 @@ def write_report(report: EvaluationReport, path: str | Path) -> Path:
         "recall": {name: {str(k): asdict(iv) for k, iv in ks.items()}
                    for name, ks in report.recall.items()},
         "crr": {k: asdict(v) for k, v in report.crr.items()},
+        "crr_raw": {k: asdict(v) for k, v in report.crr_raw.items()},
+        "crr_rbo": {k: asdict(v) for k, v in report.crr_rbo.items()},
+        "crr_chance": dict(report.crr_chance),
         "borda": report.borda,
         "notes": report.notes,
     }
@@ -831,7 +903,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             sora_vegfr2=rank_rep.sorafenib_percentile_vegfr2)
 
         if not args.skip_crr:
-            report.crr, report.notes = evaluate_crr(db, config)
+            crr = evaluate_crr(db, config)
+            report.crr = crr.kuncheva
+            report.crr_raw = crr.raw
+            report.crr_rbo = crr.rbo
+            report.crr_chance = crr.chance
+            report.notes = crr.notes
     except SetupError as exc:
         print("ยังทำขั้นตอนนี้ไม่ได้: {}".format(exc), file=sys.stderr)
         return 1

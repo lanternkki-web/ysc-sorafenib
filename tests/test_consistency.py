@@ -234,7 +234,9 @@ def test_our_selection_matches_the_pipeline_ranking():
     ตรวจกับข้อมูลจริงแล้วตรงกัน 10/10 และ 20/20 เมื่อ 2 ธ.ค. 2569
     เทสต์นี้กันไม่ให้สองที่นั้นแยกจากกันในอนาคต
     """
-    from src.rank import rank_molecules, rspi_ordered, select_top_k
+    from src.rank import rank_molecules, rspi_variant, select_top_k
+
+    sort_key = rspi_variant()[1]
 
     pool = make_pool(n=300, seed=7)
     mols = rank_molecules(list(pool.craf), list(pool.vegfr2_a),
@@ -245,8 +247,8 @@ def test_our_selection_matches_the_pipeline_ranking():
         range(len(mols)),
         key=lambda i: (mols[i].front_rank == 0, mols[i].front_rank,
                        -mols[i].crowding,
-                       -rspi_ordered(mols[i].percentile_craf,
-                                     mols[i].percentile_vegfr2)))
+                       *sort_key(mols[i].percentile_craf,
+                                 mols[i].percentile_vegfr2)))
 
     for k in (10, 20, 50):
         from_pipeline = order[:k]

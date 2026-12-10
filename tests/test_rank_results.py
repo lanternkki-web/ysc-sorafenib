@@ -419,3 +419,69 @@ def test_validation_compounds_do_not_change_the_percentile_scale(
             db.close()
 
     assert percentile_of_sorafenib(False) == percentile_of_sorafenib(True)
+
+
+# ===========================================================================
+# คะแนนจาก seed-variance ต้องไม่รั่วเข้าการจัดอันดับ  (ธ.ค. 2569)
+# ===========================================================================
+
+def test_extra_seeds_do_not_give_a_molecule_a_free_boost(tmp_path, base_config):
+    """
+    🔴 บั๊กจริงที่เจอ 10 ธ.ค. 2569 — ไม่มีอะไรฟ้องเลยจนกว่าจะรันเทียบ
+
+    ตอน seed-variance เรา dock โมเลกุล 98 ตัวซ้ำด้วย seed 42-46 คะแนน
+    ทั้งห้าเข้าตาราง scores แล้ว MIN() ในการจัดอันดับก็เลือกค่าที่ดีที่สุด
+    ใน 5 ครั้งให้เฉพาะ 98 ตัวนั้น ส่วนตัวอื่นได้ครั้งเดียว
+
+    ในฐานข้อมูลจริง ส่วนต่างระหว่างค่าดีที่สุดกับแย่ที่สุดของ 98 ตัวนั้น
+    มัธยฐาน 0.40 kcal/mol ขณะที่อันดับที่ติดกันห่างกัน 0.023 kcal/mol
+    ของแถมจึงใหญ่กว่าความละเอียดของอันดับราว 17 เท่า และ 98 ตัวนั้นคือ
+    ตัวที่เคยติดอันดับต้น ๆ อยู่แล้ว จึงเป็นการให้รางวัลตัวเองเป็นวงกลม
+
+    เทสต์นี้: โมเลกุลที่ได้คะแนน seed อื่นดีกว่า ต้องไม่ขยับอันดับเลย
+    """
+    from src.rank_results import load_affinities
+
+    db, cfg = _setup_db(
+        tmp_path, base_config,
+        craf_scores={SORAFENIB: -9.0, **{s: -10.0 for s in CANDIDATES}},
+        vegfr2_scores={SORAFENIB: -9.0, **{s: -7.0 for s in CANDIDATES}})
+
+    before = [r["molecule_id"] for r in build_ranking(db, cfg)[0]]
+    target = before[-1]            # ตัวที่อยู่ท้ายสุด
+    craf_before = load_affinities(db, "craf_model", 42)[target]["affinity"]
+
+    # เพิ่มคะแนน seed 43 ที่ "ดีกว่ามาก" ให้ตัวนั้นตัวเดียว
+    row = db.conn.execute(
+        "SELECT id FROM structures WHERE molecule_id = ?", (target,)).fetchone()
+    rec = db.conn.execute(
+        "SELECT id FROM receptors WHERE name = 'craf_model'").fetchone()
+    run_id = db.start_run(command="seed-variance")
+    job_id, _ = db.enqueue_job(structure_id=int(row["id"]),
+                               receptor_id=int(rec["id"]),
+                               exhaustiveness=8, seed=43, vina_version="1.2.7")
+    db.complete_job(job_id=job_id, run_id=run_id, affinity=craf_before - 3.0,
+                    wall_seconds=1.0, cpu_seconds=1.0, vina_version="1.2.7")
+
+    # ถ้าไม่กรอง seed ค่านี้จะกลายเป็นคะแนนของโมเลกุลนั้นทันที
+    assert load_affinities(db, "craf_model")[target]["affinity"] < craf_before
+    assert load_affinities(db, "craf_model", 42)[target]["affinity"] == craf_before
+
+    after = [r["molecule_id"] for r in build_ranking(db, cfg)[0]]
+    assert after == before, "คะแนนจาก seed อื่นเข้ามาเปลี่ยนอันดับ"
+
+
+def test_ranking_csv_carries_both_rspi_formulas(tmp_path, base_config):
+    """สูตรเดิมถูกลงทะเบียนไว้ล่วงหน้า จึงต้องอยู่ในไฟล์ผลคู่กับสูตรใหม่เสมอ"""
+    from src.rank_results import RANKED_FIELDS
+
+    db, cfg = _setup_db(
+        tmp_path, base_config,
+        craf_scores={SORAFENIB: -9.0, **{s: -10.0 for s in CANDIDATES}},
+        vegfr2_scores={SORAFENIB: -9.0, **{s: -7.0 for s in CANDIDATES}})
+
+    rows, report = build_ranking(db, cfg)
+    assert "rspi" in RANKED_FIELDS and "rspi_pw" in RANKED_FIELDS
+    for r in rows:
+        assert "rspi" in r and "rspi_pw" in r
+    assert report.rspi_variant == "potency_weighted"

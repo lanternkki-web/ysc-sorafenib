@@ -56,7 +56,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from .errors import SetupError
-from .rank import rspi_ordered
+from .rank import rspi_variant_from_config
 
 # ชื่อวิธีทั้งหมด เรียงตามลำดับที่จะแสดงในรายงาน
 # วิธีของเราอยู่บนสุดเพื่อให้เทียบกับที่เหลือได้ทันที
@@ -171,6 +171,21 @@ def select_top(
     return [int(r["molecule_id"]) for r in order[:k]]
 
 
+def select_top_key(
+    rows: Sequence[Mapping[str, Any]],
+    key: Callable[[Mapping[str, Any]], tuple],
+    k: int,
+) -> list[int]:
+    """
+    เหมือน select_top() แต่รับ "คีย์หลายชั้น" ที่เรียงจากน้อยไปมากแล้วดีที่สุดขึ้นก่อน
+
+    ใช้กับ RSPI ซึ่งตัวตัดสินเสมอต้องเป็นคีย์ชั้นสอง ไม่ใช่ตัวเลขจิ๋ว ๆ
+    ที่บวกเข้าไป (เหตุผลเต็มอยู่ใน rank.rspi_pw_sort_key)
+    """
+    order = sorted(rows, key=lambda r: (*key(r), int(r["molecule_id"])))
+    return [int(r["molecule_id"]) for r in order[:k]]
+
+
 def select_random(
     rows: Sequence[Mapping[str, Any]], k: int, rng: random.Random
 ) -> list[int]:
@@ -233,6 +248,9 @@ def run_baselines(
     n_repeats = int(acfg["random_baseline_repeats"])
     weights = [float(w) for w in acfg["weighted_sum_weights"]]
     seed = int(acfg["random_seed"])
+    # 🔴 baseline "rspi_only" ต้องใช้สูตรเดียวกับวิธีของเรา ไม่งั้นการเทียบ
+    # จะปนสองเรื่อง คือ Pareto ดีกว่าหรือเปล่า กับสูตรไหนดีกว่า
+    rspi_sort_key = rspi_variant_from_config(config)[1]
 
     enriched = add_tanimoto(rows, config)
     report = BaselineReport(
@@ -256,10 +274,10 @@ def run_baselines(
             select_top(enriched, lambda r: float(r["percentile_craf"]), k_eff))
         # 🔴 ใช้ตัวตัดสินเสมอตัวเดียวกับวิธีเรา ไม่งั้นการเทียบไม่ยุติธรรม
         # วิธีเราได้ลำดับที่มีเหตุผล ส่วน baseline ได้ลำดับที่บังเอิญ
-        add("rspi_only", select_top(
+        add("rspi_only", select_top_key(
             enriched,
-            lambda r: rspi_ordered(float(r["percentile_craf"]),
-                                   float(r["percentile_vegfr2"])),
+            lambda r: rspi_sort_key(float(r["percentile_craf"]),
+                                    float(r["percentile_vegfr2"])),
             k_eff))
 
         # ---- สุ่ม: ทำซ้ำหลายครั้งเพื่อให้ได้การกระจาย ----
