@@ -447,3 +447,150 @@ def test_cascade_module_can_be_run_from_the_cli():
     """
     from src.cascade import main
     assert callable(main)
+
+
+# ===========================================================================
+# การรันหลาย seed — ช่วงความเชื่อมั่นของ recall (ข้อ 7.x)
+#
+# กรรมการสาขาคอมถามแน่ ๆ ว่า "รันครั้งเดียวหรือ" ฟังก์ชันพวกนี้คือคำตอบ
+# ทดสอบที่แกนล้วน ๆ โดยสร้าง SimulationResult เอง ไม่ต้องเทรนโมเดลจริง
+# ===========================================================================
+
+from src.cascade import (                                   # noqa: E402
+    MultiSeedResult,
+    aggregate_seeds,
+    paired_diff_vs_random,
+)
+
+
+def _sim(strategy, recall, budgets=(10, 110, 210)):
+    return SimulationResult(
+        strategy=strategy, k=5, budgets=list(budgets), recall=list(recall))
+
+
+def test_aggregate_seeds_averages_across_seeds():
+    runs = [
+        _sim("greedy", [0.0, 0.40, 0.80]),
+        _sim("greedy", [0.0, 0.60, 0.90]),
+        _sim("greedy", [0.0, 0.50, 1.00]),
+    ]
+    agg = aggregate_seeds(runs, bootstrap_rounds=500, seed=1)
+    assert isinstance(agg, MultiSeedResult)
+    assert agg.n_seeds == 3
+    assert agg.budgets == [10, 110, 210]
+    # งบกลาง: ค่าเฉลี่ยของ 0.40/0.60/0.50 = 0.50
+    assert agg.mean_recall[1] == pytest.approx(0.50, abs=1e-9)
+    # เก็บคะแนนดิบทุก seed ไว้ให้ตรวจได้ (ไม่ใช่ทิ้งไปเหลือค่าเดียว)
+    assert len(agg.per_seed_recall) == 3
+    assert agg.per_seed_recall[1] == [0.0, 0.60, 0.90]
+
+
+def test_aggregate_seeds_interval_reflects_seed_spread_not_single_run():
+    """
+    โหลดแบริ่ง: ช่วงต้องกว้างขึ้นตามการแกว่งข้าม seed
+
+    ถ้าฟังก์ชันเผลอรายงานผลของ seed เดียว (bug "รันครั้งเดียว") งบที่คะแนน
+    ข้าม seed ต่างกันมากจะยังได้ช่วงกว้างเป็นศูนย์ — เทสต์นี้จับได้
+    """
+    spread = [
+        _sim("random", [0.0, 0.10, 0.5]),
+        _sim("random", [0.0, 0.90, 0.5]),
+        _sim("random", [0.0, 0.20, 0.5]),
+        _sim("random", [0.0, 0.80, 0.5]),
+        _sim("random", [0.0, 0.30, 0.5]),
+    ]
+    agg = aggregate_seeds(spread, bootstrap_rounds=1000, seed=7)
+    # งบแรกทุก seed = 0 -> ช่วงแคบติดกัน
+    assert agg.hi[0] - agg.lo[0] == pytest.approx(0.0, abs=1e-9)
+    # งบสุดท้ายทุก seed = 0.5 -> ช่วงแคบติดกันเช่นกัน
+    assert agg.hi[2] - agg.lo[2] == pytest.approx(0.0, abs=1e-9)
+    # งบกลางแกว่ง 0.10..0.90 -> ช่วงต้องกว้างชัดเจน
+    assert agg.hi[1] - agg.lo[1] > 0.2
+    assert agg.lo[1] <= agg.mean_recall[1] <= agg.hi[1]
+
+
+def test_aggregate_seeds_rejects_mismatched_budgets():
+    runs = [
+        _sim("greedy", [0.0, 0.5], budgets=(10, 110)),
+        _sim("greedy", [0.0, 0.5, 0.9], budgets=(10, 110, 210)),
+    ]
+    with pytest.raises(ValueError, match="งบคนละชุด"):
+        aggregate_seeds(runs, bootstrap_rounds=10, seed=1)
+
+
+def test_aggregate_seeds_rejects_mixed_strategies():
+    runs = [_sim("greedy", [0.0, 0.5, 0.9]), _sim("ucb", [0.0, 0.6, 0.9])]
+    with pytest.raises(ValueError, match="ทีละกลยุทธ์"):
+        aggregate_seeds(runs, bootstrap_rounds=10, seed=1)
+
+
+def test_paired_diff_marks_a_consistent_winner():
+    """กลยุทธ์ที่ชนะ random ทุก seed ด้วยส่วนต่างบวกคงที่ -> ช่วงไม่คร่อมศูนย์"""
+    by = {
+        "random": [_sim("random", [0.0, 0.20, 0.5]) for _ in range(6)],
+        "greedy": [_sim("greedy", [0.0, 0.50, 0.5]) for _ in range(6)],
+    }
+    diffs = paired_diff_vs_random(by, bootstrap_rounds=1000, seed=3)
+    mid = diffs["greedy"][1]
+    assert mid.value == pytest.approx(0.30, abs=1e-9)
+    assert mid.excludes_zero
+    assert mid.lo > 0.0
+
+
+def test_paired_diff_will_not_claim_a_win_that_is_just_noise():
+    """
+    โหลดแบริ่ง: ชนะบ้างแพ้บ้างสลับกัน ค่าเฉลี่ยใกล้ศูนย์ -> ห้ามสรุปว่าชนะ
+
+    ถ้าเผลอเทียบแบบไม่จับคู่ หรือรายงานเฉพาะ seed ที่ชนะ ช่วงจะดูเหมือน
+    ชนะทั้งที่จริง ๆ เป็นความบังเอิญ เทสต์นี้บังคับให้ซื่อตรง
+    """
+    by = {
+        "random": [_sim("random", [0.0, 0.50, 0.5]) for _ in range(6)],
+        "ucb": [
+            _sim("ucb", [0.0, 0.60, 0.5]),
+            _sim("ucb", [0.0, 0.40, 0.5]),
+            _sim("ucb", [0.0, 0.62, 0.5]),
+            _sim("ucb", [0.0, 0.38, 0.5]),
+            _sim("ucb", [0.0, 0.59, 0.5]),
+            _sim("ucb", [0.0, 0.41, 0.5]),
+        ],
+    }
+    diffs = paired_diff_vs_random(by, bootstrap_rounds=1000, seed=5)
+    mid = diffs["ucb"][1]
+    assert abs(mid.value) < 0.05
+    assert not mid.excludes_zero          # ช่วงต้องคร่อมศูนย์ = ยังสรุปไม่ได้
+
+
+def test_paired_diff_requires_a_baseline():
+    by = {"greedy": [_sim("greedy", [0.0, 0.5, 0.9])]}
+    with pytest.raises(ValueError, match="เส้นฐาน"):
+        paired_diff_vs_random(by, bootstrap_rounds=10, seed=1)
+
+
+def test_paired_diff_requires_equal_seed_counts():
+    by = {
+        "random": [_sim("random", [0.0, 0.5, 0.9]) for _ in range(3)],
+        "greedy": [_sim("greedy", [0.0, 0.6, 0.9]) for _ in range(2)],
+    }
+    with pytest.raises(ValueError, match="จับคู่ไม่ได้"):
+        paired_diff_vs_random(by, bootstrap_rounds=10, seed=1)
+
+
+def test_paired_diff_uses_pairing_to_cancel_shared_seed_noise():
+    """
+    โหลดแบริ่ง (จับคู่): random แกว่งมากข้าม seed แต่กลยุทธ์ชนะคงที่ทุก seed
+
+    paired: ส่วนต่างในแต่ละ seed = +0.05 คงที่ -> ช่วงแคบ ไม่คร่อมศูนย์
+    ถ้าเผลอเทียบแบบไม่จับคู่ (สลับลำดับ seed ของเส้นฐาน) ส่วนต่างจะกลืนไป
+    กับความแกว่งของ random แล้วช่วงจะคร่อมศูนย์ -> เทสต์นี้จับความต่างนั้น
+    """
+    rand_mid = [0.10, 0.90, 0.20, 0.80, 0.30, 0.70, 0.40, 0.60]
+    by = {
+        "random": [_sim("random", [0.0, v, 0.5]) for v in rand_mid],
+        "greedy": [_sim("greedy", [0.0, v + 0.05, 0.5]) for v in rand_mid],
+    }
+    diffs = paired_diff_vs_random(by, bootstrap_rounds=1000, seed=11)
+    mid = diffs["greedy"][1]
+    assert mid.value == pytest.approx(0.05, abs=1e-9)
+    assert mid.excludes_zero          # จับคู่แล้วเห็นชัดว่าชนะคงที่
+    assert mid.hi - mid.lo < 0.02     # ช่วงแคบมากเพราะ noise ร่วมถูกตัดออก

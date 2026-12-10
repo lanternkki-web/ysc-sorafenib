@@ -84,6 +84,7 @@ STEPS: list[tuple[str, str, str]] = [
     ("admet",      "src.admet",     "ข้อเสนอ 6.1 ข้อ 5 — SwissADME + ProTox เป็นธงเตือน"),
     ("indices",    "src.selectivity_indices", "เทียบ RSPI กับดัชนีความจำเพาะที่อ้างอิงวรรณกรรมได้"),
     ("conformal",  "src.conformal", "วัดความครอบคลุม split-conformal บนชุดที่กันไว้ (scaffold hold-out)"),
+    ("al-multiseed", "src.cascade", "ตอนที่ 7 — รัน active learning ซ้ำหลาย seed แล้วรายงานค่าเฉลี่ย + ช่วงความเชื่อมั่น"),
     ("doctor",     "src.cli",       "ตรวจสภาพแวดล้อมของเครื่องนี้ (รันก่อนเริ่มงานบนเครื่องใหม่)"),
 ]
 
@@ -431,6 +432,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
 
     if command == "cascade":
         from .cascade import main as m
+        return m(list(rest))
+
+    if command == "al-multiseed":
+        from .cascade import main_multiseed as m
         return m(list(rest))
 
     if command == "import-legacy":

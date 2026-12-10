@@ -276,12 +276,214 @@ def compare_to_baseline(
     return out
 
 
+# ===========================================================================
+# การรันหลาย seed — ช่วงความเชื่อมั่นของ recall
+#
+# กรรมการสาขาคอมพิวเตอร์ถามแน่ ๆ ว่า "รันครั้งเดียวหรือ" การรันครั้งเดียว
+# แล้วบอกว่ากลยุทธ์ A ชนะ B ตีความไม่ได้ เพราะอาจเป็นแค่ความบังเอิญของ
+# การสุ่มในรอบนั้น การรันซ้ำหลาย seed แล้วรายงานค่าเฉลี่ยพร้อมช่วง จึงเป็น
+# สิ่งเดียวที่ทำให้ข้อสรุป "ชนะ/ไม่ชนะ" มีความหมาย
+#
+# 🔴 ไม่ต้อง dock อะไรเพิ่มเลย — เล่นย้อนบนคะแนนที่มีแล้ว ใช้แค่เวลา CPU
+# ===========================================================================
+
+@dataclass
+class MultiSeedResult:
+    """เส้น recall หนึ่งกลยุทธ์ เฉลี่ยข้ามหลาย seed พร้อมช่วงความเชื่อมั่น"""
+    strategy: str
+    k: int
+    n_seeds: int
+    budgets: list[int] = field(default_factory=list)
+    mean_recall: list[float] = field(default_factory=list)
+    lo: list[float] = field(default_factory=list)
+    hi: list[float] = field(default_factory=list)
+    per_seed_recall: list[list[float]] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        return {
+            "strategy": self.strategy, "k": self.k, "n_seeds": self.n_seeds,
+            "budgets": self.budgets, "mean_recall": self.mean_recall,
+            "lo": self.lo, "hi": self.hi,
+            "per_seed_recall": self.per_seed_recall,
+        }
+
+
+def _mean(xs: Sequence[float]) -> float:
+    return sum(xs) / float(len(xs))
+
+
+def aggregate_seeds(
+    results: Sequence[SimulationResult],
+    *,
+    bootstrap_rounds: int,
+    seed: int,
+    alpha: float = 0.05,
+) -> MultiSeedResult:
+    """
+    รวมผลของกลยุทธ์เดียวกันที่รันมาหลาย seed ให้เป็นค่าเฉลี่ย + ช่วงความเชื่อมั่น
+
+    ช่วงความเชื่อมั่นมาจาก bootstrap ของ "ค่าเฉลี่ยข้าม seed" ที่แต่ละงบ
+    ไม่ใช่ค่าเบี่ยงเบนภายในรันเดียว — สิ่งที่อยากรู้คือ "ถ้าเปลี่ยน seed
+    ค่าเฉลี่ยจะแกว่งแค่ไหน" ซึ่งตอบคำถามเรื่องความบังเอิญของการรันโดยตรง
+
+    🔴 ทุก seed ต้องวัดที่งบชุดเดียวกัน ไม่งั้นเฉลี่ยข้าม seed ไม่ได้
+    """
+    from .evaluate import bootstrap_ci
+
+    if not results:
+        raise ValueError("ไม่มีผลการรันให้รวม — ต้องมีอย่างน้อยหนึ่ง seed")
+    names = {r.strategy for r in results}
+    if len(names) != 1:
+        raise ValueError(
+            "aggregate_seeds รับได้ทีละกลยุทธ์เท่านั้น แต่ได้: {}".format(
+                ", ".join(sorted(names))))
+    base_budgets = results[0].budgets
+    for r in results:
+        if r.budgets != base_budgets:
+            raise ValueError(
+                "seed ต่าง ๆ วัดที่งบคนละชุด เฉลี่ยข้ามกันไม่ได้: "
+                "{} กับ {}".format(r.budgets, base_budgets))
+
+    per_seed = [list(r.recall) for r in results]
+    mean_recall: list[float] = []
+    lo: list[float] = []
+    hi: list[float] = []
+    for b in range(len(base_budgets)):
+        column = [row[b] for row in per_seed]
+        interval = bootstrap_ci(
+            column, _mean, rounds=bootstrap_rounds, seed=seed + b, alpha=alpha)
+        mean_recall.append(interval.value)
+        lo.append(interval.lo)
+        hi.append(interval.hi)
+
+    return MultiSeedResult(
+        strategy=results[0].strategy, k=results[0].k, n_seeds=len(results),
+        budgets=list(base_budgets), mean_recall=mean_recall, lo=lo, hi=hi,
+        per_seed_recall=per_seed)
+
+
+def paired_diff_vs_random(
+    by_strategy: Mapping[str, Sequence[SimulationResult]],
+    *,
+    bootstrap_rounds: int,
+    seed: int,
+    baseline: str = "random",
+    alpha: float = 0.05,
+) -> dict[str, list["Interval"]]:
+    """
+    ส่วนต่างของ recall เทียบเส้นฐาน จับคู่ที่ seed เดียวกัน ทุกงบ
+
+    ทำไมต้องจับคู่ที่ seed เดียวกัน
+    ------------------------------------------------------------------
+    กลยุทธ์ฉลาดกับ random ที่ seed เดียวกันเจอความสุ่มชุดเดียวกัน การลบกัน
+    "ภายใน seed" ก่อนแล้วค่อยหาช่วงของผลต่าง จึงตัดความแปรปรวนร่วมออกไป
+    เหลือเฉพาะผลของกลยุทธ์จริง ๆ (paired comparison) ช่วงที่ได้จึงแคบกว่า
+    และตอบตรงคำถามว่า "กลยุทธ์นี้ชนะ random อย่างมีนัยหรือไม่"
+
+    ถ้าช่วงคร่อมศูนย์ แปลว่ายังสรุปไม่ได้ว่าชนะ — ต้องรายงานตามตรง
+    """
+    from .evaluate import Interval, bootstrap_ci
+
+    if baseline not in by_strategy:
+        raise ValueError(
+            "ไม่มีเส้นฐาน {!r} จึงหาส่วนต่างไม่ได้".format(baseline))
+    base_runs = list(by_strategy[baseline])
+    base_budgets = base_runs[0].budgets
+    n_seeds = len(base_runs)
+
+    out: dict[str, list[Interval]] = {}
+    for name, runs in by_strategy.items():
+        if name == baseline:
+            continue
+        runs = list(runs)
+        if len(runs) != n_seeds:
+            raise ValueError(
+                "กลยุทธ์ {} รันมา {} seed แต่เส้นฐานมี {} seed จับคู่ไม่ได้"
+                .format(name, len(runs), n_seeds))
+        for r in runs:
+            if r.budgets != base_budgets:
+                raise ValueError(
+                    "กลยุทธ์ {} วัดที่งบคนละชุดกับเส้นฐาน จับคู่ไม่ได้".format(name))
+        intervals: list[Interval] = []
+        for b in range(len(base_budgets)):
+            diffs = [runs[i].recall[b] - base_runs[i].recall[b]
+                     for i in range(n_seeds)]
+            intervals.append(bootstrap_ci(
+                diffs, _mean, rounds=bootstrap_rounds, seed=seed + b, alpha=alpha))
+        out[name] = intervals
+    return out
+
+
+def multiseed_recall(
+    pool_ids: Sequence[int],
+    true_affinity: Mapping[int, float],
+    seed_ids: Sequence[int],
+    smiles_by_id: Mapping[int, str],
+    config: Mapping[str, Any],
+    k: int,
+    *,
+    strategies: Sequence[str],
+    seeds: Sequence[int],
+    bootstrap_rounds: int,
+    boot_seed: int,
+) -> tuple[dict[str, MultiSeedResult], dict[str, list["Interval"]]]:
+    """
+    รันทุกกลยุทธ์ซ้ำที่หลาย seed แล้วคืน (ค่าเฉลี่ย+ช่วง, ส่วนต่างเทียบ random)
+
+    แต่ละ seed เปลี่ยนทั้งลำดับการสุ่ม batch และ random_state ของโมเดล จึงเป็น
+    การรันที่อิสระต่อกันจริง ไม่ใช่รันเดิมซ้ำ ๆ
+    """
+    by_strategy: dict[str, list[SimulationResult]] = {}
+    for name in strategies:
+        runs: list[SimulationResult] = []
+        for s in seeds:
+            runs.append(simulate_strategy(
+                strategy=name, pool_ids=pool_ids, true_affinity=true_affinity,
+                seed_ids=seed_ids, smiles_by_id=smiles_by_id, config=config,
+                k=k, seed=int(s), surrogate_seed=int(s)))
+        by_strategy[name] = runs
+
+    aggregates = {
+        name: aggregate_seeds(runs, bootstrap_rounds=bootstrap_rounds, seed=boot_seed)
+        for name, runs in by_strategy.items()
+    }
+    diffs: dict[str, list[Interval]] = {}
+    if any(name == "random" for name in strategies):
+        diffs = paired_diff_vs_random(
+            by_strategy, bootstrap_rounds=bootstrap_rounds, seed=boot_seed)
+    return aggregates, diffs
+
+
+def _reseed_surrogate(config: Mapping[str, Any], surrogate_seed: int) -> dict:
+    """
+    คืน config ชุดใหม่ที่เปลี่ยนเฉพาะ random_state ของ surrogate
+
+    ทำไมต้องเปลี่ยนที่นี่ ไม่ใช่แค่ seed ของการสุ่ม batch
+    ------------------------------------------------------------------
+    XGBoost เป็นอัลกอริทึมกำหนดแน่นอน ถ้า random_state คงที่ โมเดลจะเหมือน
+    เดิมเป๊ะทุกครั้งที่เทรนบนข้อมูลชุดเดิม กลยุทธ์ greedy/ucb/uncertainty ที่
+    เรียงตามค่าทำนายจึงเดินเส้นทางเดิมเป๊ะทุก seed ทำให้ช่วงความเชื่อมั่น
+    "แคบเป็นศูนย์" แบบหลอก ๆ
+
+    ความแปรปรวนจริงรอบต่อรอบมาจาก subsample=0.8 กับ colsample_bytree=0.6
+    ซึ่งสุ่มแถวและคอลัมน์ตาม random_state การรันหลาย seed ที่ซื่อตรงจึงต้อง
+    เปลี่ยน random_state ของโมเดลด้วย ไม่ใช่แค่ลำดับการสุ่ม batch
+    """
+    import copy
+    reseeded = copy.deepcopy(dict(config))
+    hp = dict(reseeded.get("surrogate", {}).get("hyperparams", {}))
+    hp["random_state"] = int(surrogate_seed)
+    reseeded.setdefault("surrogate", {})["hyperparams"] = hp
+    return reseeded
+
+
 def _fit_predict(
     train_ids: Sequence[int],
     pool_ids: Sequence[int],
     true_affinity: Mapping[int, float],
     smiles_by_id: Mapping[int, str],
     config: Mapping[str, Any],
+    surrogate_seed: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     เทรนโมเดลจากตัวที่ dock แล้ว และทำนายตัวที่ยังไม่ได้ dock
@@ -289,16 +491,22 @@ def _fit_predict(
     ใช้ featurize กับไฮเปอร์พารามิเตอร์ชุดเดียวกับ src/surrogate.py เพื่อให้
     สิ่งที่วัดในการจำลองคือสิ่งเดียวกับที่จะเกิดขึ้นจริงตอนใช้งาน
     ไม่ใช่โมเดลคนละตัวที่บังเอิญชื่อเหมือนกัน
+
+    surrogate_seed: ถ้าระบุ จะเปลี่ยน random_state ของโมเดลเป็นค่านี้ เพื่อให้
+    การรันหลาย seed ได้โมเดลที่ต่างกันจริง (ดู _reseed_surrogate) ถ้าเป็น None
+    จะใช้ค่าจาก config ตามเดิม ทำให้ผลรันครั้งเดียวไม่เปลี่ยนจากของเก่า
     """
     from .surrogate import build_surrogate, featurize
 
-    X_train = featurize([smiles_by_id[i] for i in train_ids], config)
+    cfg = config if surrogate_seed is None else _reseed_surrogate(config, surrogate_seed)
+
+    X_train = featurize([smiles_by_id[i] for i in train_ids], cfg)
     y_train = np.asarray([float(true_affinity[i]) for i in train_ids])
 
-    model = build_surrogate(config)
+    model = build_surrogate(cfg)
     model.fit(X_train, y_train)
 
-    X_pool = featurize([smiles_by_id[i] for i in pool_ids], config)
+    X_pool = featurize([smiles_by_id[i] for i in pool_ids], cfg)
     return model.predict_with_uncertainty(X_pool)
 
 
@@ -311,6 +519,7 @@ def simulate_strategy(
     config: Mapping[str, Any],
     k: int,
     seed: int = 42,
+    surrogate_seed: int | None = None,
 ) -> SimulationResult:
     """
     จำลองว่าถ้าใช้กลยุทธ์นี้ จะเจอโมเลกุลที่ดีได้ครบแค่ไหนเมื่อใช้งบเท่าไร
@@ -345,7 +554,8 @@ def simulate_strategy(
             sigma = np.zeros(len(remaining))
         else:
             predicted, sigma = _fit_predict(
-                revealed, remaining, true_affinity, smiles_by_id, config)
+                revealed, remaining, true_affinity, smiles_by_id, config,
+                surrogate_seed=surrogate_seed)
 
         batch = pick_batch(
             strategy,
@@ -487,6 +697,157 @@ def main(argv: Sequence[str] | None = None) -> int:
     print()
     print("⚠️  กลยุทธ์เลือกได้เฉพาะจากโมเลกุลที่ dock ไปแล้วเท่านั้น")
     print("   ตัวเลขนี้จึงเป็นการประมาณบนชุดที่มีคะแนน ไม่ใช่ทั้งไลบรารี")
+    return 0
+
+
+def format_multiseed(
+    aggregates: Mapping[str, MultiSeedResult],
+    diffs: Mapping[str, Sequence["Interval"]],
+    *,
+    k: int,
+    seeds: Sequence[int],
+    n_pool: int,
+    n_seed: int,
+) -> str:
+    """รายงานผลการรันหลาย seed แบบอ่านได้ พร้อมช่วงความเชื่อมั่น"""
+    any_result = next(iter(aggregates.values()))
+    budgets = any_result.budgets
+    lines: list[str] = []
+    lines.append("=" * 72)
+    lines.append("ตอนที่ 7 — active learning หลาย seed (ค่าเฉลี่ย + ช่วงความเชื่อมั่น)")
+    lines.append("=" * 72)
+    lines.append("  {:<34} {:,}".format("โมเลกุลที่มีคะแนนจริง", n_pool))
+    lines.append("  {:<34} {:,}".format("seed set (จุดตั้งต้น)", n_seed))
+    lines.append("  {:<34} recall@{}".format("ตัวชี้วัด", k))
+    lines.append("  {:<34} {} seed".format("จำนวนการรันซ้ำ", len(seeds)))
+    lines.append("")
+
+    # ตารางค่าเฉลี่ย recall ต่องบ พร้อมช่วง [lo, hi]
+    lines.append("  ค่าเฉลี่ย recall ข้าม seed (ในวงเล็บคือช่วงความเชื่อมั่น 95%):")
+    head = "".join("{:>18,}".format(b) for b in budgets)
+    lines.append("  {:<16}{}".format("กลยุทธ์", head))
+    lines.append("  " + "-" * (16 + 18 * len(budgets)))
+    for name, agg in aggregates.items():
+        cells = ""
+        for i in range(len(budgets)):
+            cells += "{:>7.0%} [{:>3.0%},{:>3.0%}]".format(
+                agg.mean_recall[i], agg.lo[i], agg.hi[i])
+        lines.append("  {:<16}{}".format(name, cells))
+    lines.append("")
+
+    if diffs:
+        lines.append("  ส่วนต่างจากเส้นฐาน random (จับคู่ที่ seed เดียวกัน):")
+        lines.append("  {:<16}{}".format("กลยุทธ์", head))
+        lines.append("  " + "-" * (16 + 18 * len(budgets)))
+        for name, intervals in diffs.items():
+            cells = ""
+            for iv in intervals:
+                mark = "✓" if (iv.excludes_zero and iv.value > 0) else (
+                    "✗" if (iv.excludes_zero and iv.value < 0) else "·")
+                cells += "{:>+7.0%} [{:>+3.0%},{:>+3.0%}]{}".format(
+                    iv.value, iv.lo, iv.hi, mark)
+            lines.append("  {:<16}{}".format(name, cells))
+        lines.append("")
+        lines.append("  ✓ = ชนะ random อย่างมีนัย (ช่วงไม่คร่อมศูนย์, บวก)")
+        lines.append("  ✗ = แพ้ random อย่างมีนัย   · = ยังสรุปไม่ได้ (ช่วงคร่อมศูนย์)")
+        lines.append("")
+
+    lines.append("  วิธีอ่านผลอย่างซื่อตรง")
+    lines.append("  " + "-" * 60)
+    lines.append("  • ช่วงความเชื่อมั่นมาจากการรันซ้ำหลาย seed จริง ไม่ใช่รันครั้งเดียว")
+    lines.append("    แต่ละ seed เปลี่ยนทั้งการสุ่ม batch และ random_state ของ XGBoost")
+    lines.append("  • ถ้าช่วงส่วนต่างคร่อมศูนย์ ห้ามสรุปว่ากลยุทธ์นั้นชนะ random")
+    lines.append("  • กลยุทธ์ที่ดีที่สุดมักขึ้นกับงบและค่า K และเป้าหมาย ไม่มีผู้ชนะเดียว")
+    lines.append("    ตายตัว (สอดคล้องกับ Graff et al. 2021, Chem. Sci.)")
+    lines.append("  • ⚠️ กลยุทธ์เลือกได้เฉพาะจากตัวที่ dock แล้ว ตัวเลขจึงเป็นการประมาณ")
+    lines.append("    บนชุดที่มีคะแนน ไม่ใช่ทั้งไลบรารี")
+    return "\n".join(lines)
+
+
+def main_multiseed(argv: Sequence[str] | None = None) -> int:
+    from .db import Database, load_config
+    from .surrogate import resolve_receptor_id
+
+    ap = argparse.ArgumentParser(
+        description="ตอนที่ 7: active learning หลาย seed (ค่าเฉลี่ย + ช่วงความเชื่อมั่น)")
+    ap.add_argument("--config", default="config/config.yaml")
+    ap.add_argument("--receptor", help="ชื่อ receptor เช่น craf_model")
+    ap.add_argument("--selection", default="data/processed/selection.json",
+                    help="ไฟล์การแบ่งไลบรารีจาก src.cli select")
+    ap.add_argument("--k", type=int, help="ค่า K ของ recall@K (ไม่ระบุ = analysis.primary_k)")
+    ap.add_argument("--n-seeds", type=int, default=10,
+                    help="จำนวนการรันซ้ำด้วย seed ต่างกัน (ค่าเริ่มต้น 10)")
+    ap.add_argument("--strategies", nargs="+",
+                    help="รายชื่อกลยุทธ์ (ไม่ระบุ = ตาม config ซึ่งประกาศล่วงหน้าแล้ว)")
+    ap.add_argument("--out", default="data/processed/al_multiseed.json")
+    args = ap.parse_args(argv)
+
+    config = load_config(args.config)
+    db = Database(config["paths"]["database"], config=config)
+    db.init_schema()
+
+    receptor_id = resolve_receptor_id(db, args.receptor)
+    scored, smiles_by_id = load_scored_structures(db, receptor_id)
+    if not scored:
+        raise SetupError(
+            "ยังไม่มีคะแนน docking ของ receptor นี้\n"
+            "  ขั้นตอนก่อนหน้า: python -m src.cli enqueue  แล้วตามด้วย dock")
+
+    seed_ids = seed_structure_ids(db, args.selection, scored)
+    if not seed_ids:
+        raise SetupError(
+            "seed set ยังไม่มีตัวไหนถูก dock เลย\n"
+            "  ต้อง dock ให้ครอบคลุม seed set ก่อนจึงจะเทียบกลยุทธ์ได้")
+
+    k = int(args.k if args.k is not None else config["analysis"]["primary_k"])
+    pool_ids = sorted(scored)
+
+    strategies = list(args.strategies) if args.strategies else list(
+        config["active_learning"]["strategies"])
+    unknown = [s for s in strategies if s not in STRATEGY_NAMES]
+    if unknown:
+        raise SetupError(
+            "ไม่รู้จักกลยุทธ์: {}\n  ที่มี: {}".format(
+                ", ".join(unknown), ", ".join(STRATEGY_NAMES)))
+
+    # seed ต้องห่างกันพอ ไม่งั้นสมาชิก seed_ensemble (base..base+n) ซ้อนกัน
+    # ข้ามรัน ทำให้รันดู "อิสระ" น้อยกว่าจริง จับด้วยการสุ่ม seed ใหญ่ ๆ จาก
+    # master seed เดียว เก็บรายการไว้ใน JSON เพื่อให้ทำซ้ำได้
+    master = int(config["active_learning"]["random_seed"])
+    rng = random.Random(master)
+    seeds = [rng.randrange(1, 2_000_000_000) for _ in range(int(args.n_seeds))]
+    boot_seed = int(config["analysis"]["random_seed"]) if "random_seed" in config.get(
+        "analysis", {}) else master
+    bootstrap_rounds = int(config["analysis"].get("bootstrap_rounds", 1000))
+
+    print("กำลังรัน {} กลยุทธ์ × {} seed — ใช้เวลา CPU อย่างเดียว ไม่ dock เพิ่ม"
+          .format(len(strategies), len(seeds)))
+    aggregates, diffs = multiseed_recall(
+        pool_ids=pool_ids, true_affinity=scored, seed_ids=seed_ids,
+        smiles_by_id=smiles_by_id, config=config, k=k,
+        strategies=strategies, seeds=seeds,
+        bootstrap_rounds=bootstrap_rounds, boot_seed=boot_seed)
+
+    report = format_multiseed(
+        aggregates, diffs, k=k, seeds=seeds, n_pool=len(pool_ids),
+        n_seed=len(seed_ids))
+    print(report)
+
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({
+        "k": k, "receptor_id": receptor_id, "n_scored": len(pool_ids),
+        "n_seed": len(seed_ids), "seeds": seeds,
+        "bootstrap_rounds": bootstrap_rounds,
+        "aggregates": {n: a.as_dict() for n, a in aggregates.items()},
+        "diff_vs_random": {
+            n: [{"budget": aggregates[n].budgets[i], "value": iv.value,
+                 "lo": iv.lo, "hi": iv.hi, "excludes_zero": iv.excludes_zero}
+                for i, iv in enumerate(ivs)]
+            for n, ivs in diffs.items()},
+    }, indent=2, ensure_ascii=False), encoding="utf-8")
+    print()
+    print("บันทึกผล -> {}".format(out))
     return 0
 
 
