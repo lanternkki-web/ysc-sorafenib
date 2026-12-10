@@ -620,14 +620,15 @@ def test_pw_tie_break_never_swaps_values_that_really_differ():
 def test_rspi_variant_is_chosen_by_config_and_unknown_names_fail_loudly():
     from src.rank import DEFAULT_RSPI_VARIANT, rspi_variant, rspi_variant_from_config
 
-    assert DEFAULT_RSPI_VARIANT == "potency_weighted"
+    # สูตรที่ลงทะเบียนไว้ล่วงหน้าเป็นค่าเริ่มต้น ตามที่ตัดสินใจ 10 ธ.ค. 2569
+    assert DEFAULT_RSPI_VARIANT == "difference"
     assert rspi_variant("difference")[0](90.0, 80.0) == pytest.approx(10.0)
     assert rspi_variant("potency_weighted")[0](90.0, 80.0) == pytest.approx(16.2)
 
-    cfg = {"analysis": {"rspi": {"variant": "difference"}}}
-    assert rspi_variant_from_config(cfg)[0](90.0, 80.0) == pytest.approx(10.0)
-    # ไม่มีคีย์เลย -> ใช้สูตรหลัก
-    assert rspi_variant_from_config({})[0](90.0, 80.0) == pytest.approx(16.2)
+    cfg = {"analysis": {"rspi": {"variant": "potency_weighted"}}}
+    assert rspi_variant_from_config(cfg)[0](90.0, 80.0) == pytest.approx(16.2)
+    # ไม่มีคีย์เลย -> ใช้สูตรที่ลงทะเบียนไว้
+    assert rspi_variant_from_config({})[0](90.0, 80.0) == pytest.approx(10.0)
 
     with pytest.raises(ValueError):
         rspi_variant("pw")            # พิมพ์ผิดต้องฟ้อง ไม่ใช่เงียบ

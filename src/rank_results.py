@@ -11,8 +11,8 @@ rank_results.py — จัดอันดับอนุพันธ์จาก
 ---------------------------------------------------------------------------
     คะแนน docking ดิบ (kcal/mol)
       -> เปอร์เซ็นไทล์เทียบ "สารที่รู้ฤทธิ์จริง" ของเป้าหมายนั้น
-      -> PW-RSPI = (percentile_CRAF/100)^2 * (100 - percentile_VEGFR2)
-         (สูตรหลัก ธ.ค. 2569 — สูตรเดิม RSPI = C - V ยังคำนวณและรายงานคู่กัน)
+      -> RSPI = percentile_CRAF - percentile_VEGFR2 (สูตรที่รายงาน)
+         (PW-RSPI = (C/100)^2 * (100 - V) คำนวณคู่กันเสมอเป็นทางเลือกที่ทดสอบแล้ว)
       -> คัดด้วยเงื่อนไขเทียบซอราเฟนิบ
       -> จัดชั้น Pareto + crowding distance (กลไกเดียวกับ NSGA-II)
       -> อันดับสุดท้าย
@@ -203,13 +203,13 @@ def build_ranking(db, config: Mapping[str, Any]) -> tuple[list[dict], RankingRep
     แถวแรกคืออันดับ 1 เรียงตามชั้น Pareto ก่อน แล้วตามด้วย crowding distance
     (กระจายตัวมากมาก่อน) แล้วจึงตาม RSPI
     """
-    from .rank import (hypervolume, rank_molecules, to_percentiles,
-                       rspi_variant_from_config)
+    from .rank import (DEFAULT_RSPI_VARIANT, hypervolume, rank_molecules,
+                       to_percentiles, rspi_variant_from_config)
 
     # สูตร RSPI ที่ใช้เรียงอันดับ มาจาก config analysis.rspi.variant
     _value_fn, sort_key, variant_label = rspi_variant_from_config(config)
     variant_name = ((config.get("analysis") or {}).get("rspi") or {}
-                    ).get("variant", "potency_weighted")
+                    ).get("variant", DEFAULT_RSPI_VARIANT)
 
     craf_name = _receptor_for_target(config, "CRAF")
     vegfr2_name = _receptor_for_target(config, "VEGFR2")

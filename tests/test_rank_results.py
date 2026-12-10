@@ -484,4 +484,4 @@ def test_ranking_csv_carries_both_rspi_formulas(tmp_path, base_config):
     assert "rspi" in RANKED_FIELDS and "rspi_pw" in RANKED_FIELDS
     for r in rows:
         assert "rspi" in r and "rspi_pw" in r
-    assert report.rspi_variant == "potency_weighted"
+    assert report.rspi_variant == "difference"
