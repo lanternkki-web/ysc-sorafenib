@@ -170,7 +170,10 @@ def sorafenib_inchikey(config: Mapping[str, Any]) -> str:
 # การจัดอันดับ
 # ===========================================================================
 
-def build_ranking(db, config: Mapping[str, Any]) -> tuple[list[dict], RankingReport]:
+def build_ranking(
+    db, config: Mapping[str, Any],
+    vegfr2_affinities: Mapping[int, Mapping[str, Any]] | None = None,
+) -> tuple[list[dict], RankingReport]:
     """
     จัดอันดับผู้สมัครทั้งหมด คืน (แถวที่เรียงแล้ว, รายงาน)
 
@@ -184,7 +187,14 @@ def build_ranking(db, config: Mapping[str, Any]) -> tuple[list[dict], RankingRep
     report = RankingReport(receptor_craf=craf_name, receptor_vegfr2=vegfr2_name)
 
     craf = load_affinities(db, craf_name)
-    vegfr2 = load_affinities(db, vegfr2_name)
+    # vegfr2_affinities: ให้ผู้เรียกแทนคะแนน VEGFR2 ได้ (เช่นคะแนน ensemble =
+    # MIN ข้ามโครงสร้าง) โดยยังผ่านท่อจัดอันดับเดิมทุกขั้น ค่าเริ่มต้น None =
+    # พฤติกรรมเดิมเป๊ะ 🔴 ถ้าแทน ต้องแทนทุกกลุ่มพร้อมกัน (อ้างอิง/อนุพันธ์/
+    # ชุดตรวจ) ไม่งั้นสเกลเปอร์เซ็นไทล์กับการจัดอันดับจะอธิบายคนละอย่างกัน
+    if vegfr2_affinities is None:
+        vegfr2 = load_affinities(db, vegfr2_name)
+    else:
+        vegfr2 = dict(vegfr2_affinities)
 
     ref_craf = [v["affinity"] for v in craf.values() if v["source"] == "reference"]
     ref_vegfr2 = [v["affinity"] for v in vegfr2.values() if v["source"] == "reference"]
