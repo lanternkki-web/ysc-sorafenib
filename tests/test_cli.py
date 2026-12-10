@@ -112,13 +112,32 @@ def test_every_listed_step_can_be_dispatched(monkeypatch):
 
     กันกรณีเพิ่มชื่อลงสารบัญแล้วลืมเขียนทางส่งต่อ ซึ่งผู้ใช้จะเจอ
     ValueError กลางทางแทนที่จะได้ข้อความที่เข้าใจได้
+
+    🔴 ข้อความที่เข้าใจได้ = SetupError ซึ่ง main() ดักแล้วพิมพ์สวย ๆ
+    ------------------------------------------------------------------
+    เทสต์นี้จึงต้องแยกสองอย่างออกจากกัน ไม่ใช่ล้มทุกข้อยกเว้น
+      - ValueError      -> ลืมเขียนทางส่งต่อ หรือส่งต่อไปแล้วพัง = บั๊ก
+      - SetupError      -> ขั้นตอนนั้นบอกผู้ใช้ว่ายังทำขั้นก่อนหน้าไม่ครบ = โอเค
+    บางขั้นตอนส่งต่อไปฟังก์ชันที่ไม่ใช่ main เช่น al-multiseed เรียก
+    cascade.main_multiseed การ monkeypatch main จึงไม่ได้ปิดมัน โค้ดจริงจะรัน
+    แล้วโยน SetupError ออกมา (ยังไม่ได้ระบุ --receptor) ซึ่งเป็นข้อความที่
+    เข้าใจได้ตามสัญญา ไม่ใช่ ValueError ที่ต้องกัน
     """
     import importlib
+
+    from src.errors import SetupError
 
     for name, module_name, _desc in STEPS:
         module = importlib.import_module(module_name)
         monkeypatch.setattr(module, "main", lambda argv: 0)
-        dispatch(name, [])        # ต้องไม่โยน ValueError
+        try:
+            dispatch(name, [])
+        except SetupError:
+            pass                  # ข้อความที่เข้าใจได้ — เป็นไปตามสัญญา
+        except ValueError as exc:  # ลืมทางส่งต่อ/ส่งต่อแล้วพัง = บั๊ก
+            pytest.fail(
+                "ขั้นตอน {!r} โยน ValueError กลางทางแทนข้อความที่เข้าใจได้: {}"
+                .format(name, exc))
 
 
 # ===========================================================================
