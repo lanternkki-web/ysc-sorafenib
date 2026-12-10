@@ -117,14 +117,15 @@ def _top_indices(score: np.ndarray, k: int) -> list[int]:
 
 
 def select_indices(method: str, pool: Pool, vegfr2: np.ndarray, k: int,
-                   rng: np.random.Generator) -> list[int]:
+                   rng: np.random.Generator,
+                   rspi_variant_name: str | None = None) -> list[int]:
     """
     เลือก K ตัวแรกด้วยวิธีที่ระบุ คืนดัชนีภายใน pool
 
     🔴 ทุกวิธีต้องผ่านฟังก์ชันนี้ ทั้งตอนคิดค่าจริงและตอน bootstrap
     ถ้าสองที่นั้นเลือกคนละแบบ ช่วงความเชื่อมั่นจะไม่ได้อธิบายค่าที่รายงาน
     """
-    from .rank import rank_molecules, rspi_ordered, select_top_k
+    from .rank import rank_molecules, rspi_variant, select_top_k
 
     n = len(pool)
     if method not in METHODS:
@@ -143,9 +144,12 @@ def select_indices(method: str, pool: Pool, vegfr2: np.ndarray, k: int,
         return _top_indices(pool.craf, k)
 
     if method == "rspi_only":
-        score = np.array([rspi_ordered(c, v)
-                          for c, v in zip(pool.craf, vegfr2)])
-        return _top_indices(score, k)
+        # 🔴 คีย์สองชั้น (ค่าดัชนี, ตัวตัดสินเสมอ) เรียงจากน้อยไปมาก = ดีที่สุดก่อน
+        # ชั้นสุดท้ายเป็นดัชนีในกลุ่ม เพื่อให้ผลซ้ำได้เสมอเหมือน _top_indices
+        sort_key = rspi_variant(rspi_variant_name)[1]
+        order = sorted(range(len(pool.craf)),
+                       key=lambda i: (*sort_key(pool.craf[i], vegfr2[i]), i))
+        return [int(i) for i in order[:k]]
 
     if method == "constraint_only":
         ok = np.flatnonzero(pool.passes(vegfr2))
@@ -157,7 +161,7 @@ def select_indices(method: str, pool: Pool, vegfr2: np.ndarray, k: int,
     # วิธีของเรา: Pareto front แล้ว crowding ภายในชั้นเดียวกัน
     molecules = rank_molecules(list(pool.craf), list(vegfr2),
                                pool.sora_craf, pool.sora_vegfr2)
-    return [int(i) for i in select_top_k(molecules, k)]
+    return [int(i) for i in select_top_k(molecules, k, rspi_variant_name)]
 
 
 # ===========================================================================
@@ -177,19 +181,21 @@ class MethodConsistency:
     n_selected_b: int
 
 
-def _index_for(pool: Pool, method: str, k: int,
-               seed: int) -> tuple[float, float, int, int, int]:
+def _index_for(pool: Pool, method: str, k: int, seed: int,
+               rspi_variant_name: str | None = None
+               ) -> tuple[float, float, int, int, int]:
     """คืน (Kuncheva, RBO, จำนวนที่ซ้ำ, จำนวนที่เลือกได้ชุด A, ชุด B)"""
     from .evaluate import kuncheva_index, rank_biased_overlap
 
     # เก็บเป็นลิสต์เรียงอันดับ ไม่ใช่เซต เพราะ RBO ต้องเห็นตำแหน่ง
     list_a = select_indices(method, pool, pool.vegfr2_a, k,
-                            np.random.default_rng(seed))
+                            np.random.default_rng(seed), rspi_variant_name)
     # 🔴 คนละ seed สำหรับชุด B ของวิธีที่มีการสุ่ม
     # ถ้าใช้ seed เดียวกัน random จะหยิบชุดเดิมเป๊ะแล้วได้คะแนนเต็ม
     # ทั้งที่ความเหมือนนั้นมาจากตัวเลขสุ่มชุดเดียวกัน ไม่ใช่จากโครงสร้างโปรตีน
     list_b = select_indices(method, pool, pool.vegfr2_b, k,
-                            np.random.default_rng(seed + 10_000))
+                            np.random.default_rng(seed + 10_000),
+                            rspi_variant_name)
     a, b = set(list_a), set(list_b)
     if not a or not b:
         return float("nan"), float("nan"), 0, len(a), len(b)
@@ -201,7 +207,9 @@ def _index_for(pool: Pool, method: str, k: int,
 
 
 def consistency_table(pool: Pool, k_values: Sequence[int],
-                      seed: int = 42) -> list[MethodConsistency]:
+                      seed: int = 42,
+                      rspi_variant_name: str | None = None
+                      ) -> list[MethodConsistency]:
     """ความคงเส้นคงวาของทุกวิธีที่ทุกค่า K บนกลุ่มเดียวกัน"""
     from .evaluate import kuncheva_index          # noqa: F401 ตรวจว่า import ได้
 
@@ -214,7 +222,8 @@ def consistency_table(pool: Pool, k_values: Sequence[int],
                 "  ถ้าเลือกทั้งกลุ่ม สองชุดจะเหมือนกันเสมอ ค่าที่ได้ไม่มีความหมาย"
                 .format(k, n))
         for i, method in enumerate(METHODS):
-            idx, rbo, overlap, na, nb = _index_for(pool, method, k, seed + i)
+            idx, rbo, overlap, na, nb = _index_for(pool, method, k, seed + i,
+                                                   rspi_variant_name)
             eff = min(na, nb) or 1
             out.append(MethodConsistency(
                 method=method, k=int(k), overlap=overlap,
@@ -248,7 +257,8 @@ def percentile_interval(point: float, samples: Sequence[float]):
 
 
 def paired_index_delta(pool: Pool, method_a: str, method_b: str, k: int,
-                       rounds: int = 1000, seed: int = 42):
+                       rounds: int = 1000, seed: int = 42,
+                       rspi_variant_name: str | None = None):
     """
     ผลต่างของดัชนีระหว่างสองวิธี พร้อมช่วงความเชื่อมั่น 95% แบบจับคู่
 
@@ -269,8 +279,8 @@ def paired_index_delta(pool: Pool, method_a: str, method_b: str, k: int,
     from .evaluate import Interval
 
     n = len(pool)
-    point = (_index_for(pool, method_a, k, seed)[0]
-             - _index_for(pool, method_b, k, seed)[0])
+    point = (_index_for(pool, method_a, k, seed, rspi_variant_name)[0]
+             - _index_for(pool, method_b, k, seed, rspi_variant_name)[0])
     if method_a == method_b:
         return Interval(0.0, 0.0, 0.0, n)
 
@@ -283,8 +293,8 @@ def paired_index_delta(pool: Pool, method_a: str, method_b: str, k: int,
         # กับค่าที่รายงาน ช่วงที่ได้เลยไม่ครอบค่ากลางของตัวเอง
         draw = rng.choice(n, size=n, replace=True)
         sub = pool.subset(draw)
-        da = _index_for(sub, method_a, k, seed + r)[0]
-        db = _index_for(sub, method_b, k, seed + r)[0]
+        da = _index_for(sub, method_a, k, seed + r, rspi_variant_name)[0]
+        db = _index_for(sub, method_b, k, seed + r, rspi_variant_name)[0]
         if not (np.isnan(da) or np.isnan(db)):
             diffs.append(da - db)
 
@@ -542,12 +552,15 @@ def build_report(db, config: Mapping[str, Any],
         n_pass_a=int(pa.sum()), n_pass_b=int(pb.sum()),
         n_pass_both=int((pa & pb).sum()))
 
-    rep.rows = consistency_table(pool, k_values, seed=seed)
+    rspi_variant_name = (acfg.get("rspi") or {}).get("variant")
+    rep.rows = consistency_table(pool, k_values, seed=seed,
+                                 rspi_variant_name=rspi_variant_name)
 
     for k in k_values:
         for i, other in enumerate(m for m in METHODS if m != OUR_METHOD):
             iv = paired_index_delta(pool, OUR_METHOD, other, k,
-                                    rounds=n_rounds, seed=seed + i)
+                                    rounds=n_rounds, seed=seed + i,
+                                    rspi_variant_name=rspi_variant_name)
             rep.deltas.append(Delta(k=k, other=other, value=iv.value,
                                     lo=iv.lo, hi=iv.hi))
     return rep

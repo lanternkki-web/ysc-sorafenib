@@ -11,7 +11,8 @@ rank_results.py — จัดอันดับอนุพันธ์จาก
 ---------------------------------------------------------------------------
     คะแนน docking ดิบ (kcal/mol)
       -> เปอร์เซ็นไทล์เทียบ "สารที่รู้ฤทธิ์จริง" ของเป้าหมายนั้น
-      -> RSPI = percentile_CRAF - percentile_VEGFR2
+      -> RSPI = percentile_CRAF - percentile_VEGFR2 (สูตรที่รายงาน)
+         (PW-RSPI = (C/100)^2 * (100 - V) คำนวณคู่กันเสมอเป็นทางเลือกที่ทดสอบแล้ว)
       -> คัดด้วยเงื่อนไขเทียบซอราเฟนิบ
       -> จัดชั้น Pareto + crowding distance (กลไกเดียวกับ NSGA-II)
       -> อันดับสุดท้าย
@@ -50,7 +51,7 @@ from .errors import SetupError
 RANKED_FIELDS = [
     "rank", "molecule_id", "inchikey", "smiles", "source",
     "affinity_craf", "affinity_vegfr2",
-    "percentile_craf", "percentile_vegfr2", "rspi",
+    "percentile_craf", "percentile_vegfr2", "rspi", "rspi_pw",
     "passes", "front_rank", "crowding",
 ]
 
@@ -67,6 +68,8 @@ class RankingReport:
     sorafenib_found: bool = False
     sorafenib_percentile_craf: float = 0.0
     sorafenib_percentile_vegfr2: float = 0.0
+    rspi_variant: str = ""
+    rspi_formula: str = ""
     receptor_craf: str = ""
     receptor_vegfr2: str = ""
     written: list[str] = field(default_factory=list)
@@ -88,6 +91,9 @@ class RankingReport:
                 "ตัดออกเพราะมีคะแนนไม่ครบ", self.n_missing_a_target))
 
         lines += [
+            "",
+            "  {:<44} {:>8}".format("สูตรที่ใช้เรียงอันดับ", self.rspi_variant),
+            "    " + self.rspi_formula,
             "",
             "ซอราเฟนิบ (จุดอ้างอิงของเกณฑ์)",
             "  {:<44} {:>8.1f}".format("เปอร์เซ็นไทล์ C-RAF", self.sorafenib_percentile_craf),
@@ -120,7 +126,8 @@ def _receptor_for_target(config: Mapping[str, Any], target: str) -> str:
     raise SetupError("หา receptor ชุดที่ 1 ของ {} ใน config ไม่ได้".format(target))
 
 
-def load_affinities(db, receptor_name: str) -> dict[int, dict[str, Any]]:
+def load_affinities(db, receptor_name: str,
+                    seed: int | None = None) -> dict[int, dict[str, Any]]:
     """
     คืน molecule_id -> {affinity, smiles, inchikey, source} ของ receptor นี้
 
@@ -129,9 +136,25 @@ def load_affinities(db, receptor_name: str) -> dict[int, dict[str, Any]]:
 
     ถ้าโมเลกุลหนึ่งมีหลายโครงสร้าง (protonation state) เอาคะแนนที่ดีที่สุด
     ซึ่งคือค่าที่ติดลบมากที่สุด ตามหลักว่าโมเลกุลจะอยู่ในสถานะที่จับได้ดีที่สุด
+
+    🔴 ต้องกรอง seed ด้วย ไม่งั้น "เอาค่าที่ดีที่สุด" กินข้าม seed (ธ.ค. 2569)
+    ------------------------------------------------------------------
+    MIN() ข้างบนตั้งใจให้เลือกระหว่าง *โครงสร้าง* ของโมเลกุลเดียวกัน
+    แต่ตอน seed-variance เรา dock โมเลกุล 98 ตัวซ้ำด้วย seed 42–46
+    คะแนนทั้งห้าเข้าตาราง scores หมด MIN() จึงกลายเป็น "ดีที่สุดใน 5 ครั้ง"
+    เฉพาะกับ 98 ตัวนั้น ส่วนอีก 3,200 ตัวได้ครั้งเดียว
+
+    วัดจริงบนฐานข้อมูลนี้: 98 ตัวที่มีหลาย seed มีช่วงกว้างระหว่างค่าดี
+    ที่สุดกับแย่ที่สุด มัธยฐาน 0.40 kcal/mol (C-RAF) และ 0.56 (VEGFR2)
+    ขณะที่ความต่างระหว่างอันดับที่ติดกันคือ 0.023 kcal/mol — ของแถมนี้
+    จึงใหญ่กว่าความละเอียดของอันดับราว 17 เท่า และเป็นอคติที่ให้เฉพาะ
+    โมเลกุลที่บังเอิญถูกเลือกไปทำ seed-variance (ซึ่งคือตัวที่เคยติด
+    อันดับต้น ๆ อยู่แล้ว) จึงเป็นการให้รางวัลตัวเองเป็นวงกลม
+
+    ค่าเริ่มต้นจึงเป็น seed ของ docking ใน config (42) ส่งค่า None เข้ามา
+    เมื่อต้องการพฤติกรรมเดิมคือรวมทุก seed เช่นในการวิเคราะห์ seed-variance
     """
-    rows = db.conn.execute(
-        """
+    sql = """
         SELECT m.id AS molecule_id, m.smiles AS smiles, m.inchikey AS inchikey,
                m.source AS source, MIN(s.affinity) AS affinity
           FROM scores s
@@ -140,10 +163,13 @@ def load_affinities(db, receptor_name: str) -> dict[int, dict[str, Any]]:
           JOIN molecules m  ON m.id = st.molecule_id
           JOIN receptors r  ON r.id = j.receptor_id
          WHERE r.name = ?
-         GROUP BY m.id
-        """,
-        (receptor_name,),
-    ).fetchall()
+    """
+    params: list[Any] = [receptor_name]
+    if seed is not None:
+        sql += "   AND j.seed = ?\n"
+        params.append(int(seed))
+    sql += " GROUP BY m.id"
+    rows = db.conn.execute(sql, tuple(params)).fetchall()
     return {
         int(r["molecule_id"]): {
             "affinity": float(r["affinity"]), "smiles": r["smiles"],
@@ -177,14 +203,24 @@ def build_ranking(db, config: Mapping[str, Any]) -> tuple[list[dict], RankingRep
     แถวแรกคืออันดับ 1 เรียงตามชั้น Pareto ก่อน แล้วตามด้วย crowding distance
     (กระจายตัวมากมาก่อน) แล้วจึงตาม RSPI
     """
-    from .rank import hypervolume, rank_molecules, to_percentiles, rspi_ordered
+    from .rank import (DEFAULT_RSPI_VARIANT, hypervolume, rank_molecules,
+                       to_percentiles, rspi_variant_from_config)
+
+    # สูตร RSPI ที่ใช้เรียงอันดับ มาจาก config analysis.rspi.variant
+    _value_fn, sort_key, variant_label = rspi_variant_from_config(config)
+    variant_name = ((config.get("analysis") or {}).get("rspi") or {}
+                    ).get("variant", DEFAULT_RSPI_VARIANT)
 
     craf_name = _receptor_for_target(config, "CRAF")
     vegfr2_name = _receptor_for_target(config, "VEGFR2")
-    report = RankingReport(receptor_craf=craf_name, receptor_vegfr2=vegfr2_name)
+    report = RankingReport(receptor_craf=craf_name, receptor_vegfr2=vegfr2_name,
+                           rspi_variant=str(variant_name),
+                           rspi_formula=variant_label)
 
-    craf = load_affinities(db, craf_name)
-    vegfr2 = load_affinities(db, vegfr2_name)
+    # seed มาตรฐานของการ dock — กันไม่ให้คะแนนจาก seed-variance เข้ามาปน
+    dock_seed = (config.get("docking") or {}).get("seed")
+    craf = load_affinities(db, craf_name, dock_seed)
+    vegfr2 = load_affinities(db, vegfr2_name, dock_seed)
 
     ref_craf = [v["affinity"] for v in craf.values() if v["source"] == "reference"]
     ref_vegfr2 = [v["affinity"] for v in vegfr2.values() if v["source"] == "reference"]
@@ -295,10 +331,10 @@ def build_ranking(db, config: Mapping[str, Any]) -> tuple[list[dict], RankingRep
             ranked[i].front_rank == 0,
             ranked[i].front_rank,
             -ranked[i].crowding,
-            # 🔴 ตัวตัดสินเสมอ ต้องเป็นตัวเดียวกับที่ select_top_k ใช้
+            # 🔴 คีย์นี้ต้องเป็นตัวเดียวกับที่ select_top_k ใช้
             # ไม่งั้นตารางอันดับกับการเลือก K ตัวแรกจะบอกคนละอย่าง
-            -rspi_ordered(ranked[i].percentile_craf,
-                          ranked[i].percentile_vegfr2),
+            *sort_key(ranked[i].percentile_craf,
+                      ranked[i].percentile_vegfr2),
         ),
     )
 
@@ -317,6 +353,7 @@ def build_ranking(db, config: Mapping[str, Any]) -> tuple[list[dict], RankingRep
             "percentile_craf": round(m.percentile_craf, 2),
             "percentile_vegfr2": round(m.percentile_vegfr2, 2),
             "rspi": round(m.rspi, 2),
+            "rspi_pw": round(m.rspi_pw, 4),
             "passes": int(m.passes),
             "front_rank": m.front_rank,
             "crowding": round(m.crowding, 4),

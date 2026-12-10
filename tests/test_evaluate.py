@@ -287,7 +287,7 @@ def test_random_scores_give_no_correlation():
     """🔴 คะแนนที่ไม่เกี่ยวกับฤทธิ์จริง ต้องได้ช่วงความเชื่อมั่นที่คร่อมศูนย์"""
     from src.evaluate import evaluate_hypothesis
 
-    rspi_iv, _craf_iv, n = evaluate_hypothesis(_random_scored(), CONFIG)
+    rspi_iv, _craf_iv, n, _pw = evaluate_hypothesis(_random_scored(), CONFIG)
     assert n == 60
     assert not rspi_iv.excludes_zero, (
         "ข้อมูลสุ่มไม่ควรให้สหสัมพันธ์ที่มีนัยสำคัญ "
@@ -330,7 +330,7 @@ def test_perfect_predictor_is_detected():
             "percentile_craf": float(i), "percentile_vegfr2": 0.0,
             "rspi": float(i), "delta_pIC50": float(i), "strict": True,
         })
-    rspi_iv, _c, _n = evaluate_hypothesis(rows, CONFIG)
+    rspi_iv, _c, _n, _pw = evaluate_hypothesis(rows, CONFIG)
     assert rspi_iv.value == pytest.approx(1.0)
     assert rspi_iv.excludes_zero
 
@@ -549,3 +549,62 @@ def test_rbo_rejects_p_outside_the_open_unit_interval():
 
 def test_rbo_on_empty_rankings_is_nan():
     assert math.isnan(rank_biased_overlap([], [], p=0.9))
+
+
+# ===========================================================================
+# CRR — ตัววัดหลักเป็นดัชนี Kuncheva (2007) ไม่ใช่สัดส่วนซ้ำดิบ
+# ===========================================================================
+
+def test_kuncheva_is_zero_at_chance_and_one_when_identical():
+    """
+    เหตุผลที่เปลี่ยนตัววัดหลัก: สัดส่วนซ้ำดิบให้คะแนนบวกกับการสุ่มล้วน ๆ
+
+    เลือก 50 จากกลุ่ม 177 ตัว สองชุดที่สุ่มล้วน ๆ ซ้ำกันเองราว 28%
+    ซึ่งสูตรเดิมรายงานเป็น "CRR = 0.28" เหมือนมีความคงเส้นคงวา
+    ดัชนี Kuncheva ที่จุดเดียวกันได้ 0 พอดี
+    """
+    from src.evaluate import chance_overlap, kuncheva_index
+
+    k, n = 50, 177
+    assert chance_overlap(k, n) == pytest.approx(k / n)
+    at_chance = k * chance_overlap(k, n)       # จำนวนที่ซ้ำกันโดยบังเอิญ
+    assert kuncheva_index(at_chance, k, n) == pytest.approx(0.0, abs=1e-12)
+    assert kuncheva_index(k, k, n) == pytest.approx(1.0)
+    assert kuncheva_index(0, k, n) < 0.0        # ซ้ำน้อยกว่าการสุ่ม
+
+
+def test_crr_result_reports_three_measures_side_by_side():
+    """
+    รายงานต้องมีครบสามตัว ตัววัดหลัก + สูตรที่ลงทะเบียนไว้ + RBO
+
+    🔴 ห้ามเปลี่ยนตัววัดแล้วรายงานเฉพาะตัวใหม่ เพราะสูตรเดิมประกาศไว้ก่อน
+    """
+    from src.evaluate import EvaluationReport, Interval, format_report
+
+    rep = EvaluationReport(n_validation=48, n_strict=43)
+    rep.crr = {"VEGFR2@20": Interval(0.228, 0.228, 0.228, 177)}
+    rep.crr_raw = {"VEGFR2@20": Interval(0.240, 0.240, 0.240, 177)}
+    rep.crr_rbo = {"VEGFR2@20": Interval(0.067, 0.067, 0.067, 177)}
+    rep.crr_chance = {"VEGFR2@20": 20 / 177}
+
+    cfg = {"analysis": {"hypothesis_3_3": {"min_spearman": 0.60,
+                                           "min_overlap": 0.50,
+                                           "overlap_k": 20}}}
+    text = format_report(rep, cfg)
+    assert "Kuncheva" in text
+    assert "RBO" in text
+    assert "0.228" in text and "0.067" in text
+
+
+def test_rbo_sees_position_where_the_set_measures_cannot():
+    """
+    สองรายชื่อที่มีสมาชิกชุดเดียวกันเป๊ะแต่สลับตำแหน่งกันหมด
+    CRR และ Kuncheva ให้คะแนนเต็มทั้งคู่ RBO ต้องไม่ให้
+    """
+    from src.evaluate import kuncheva_index, rank_biased_overlap
+
+    a = list(range(10))
+    b = list(reversed(a))
+    assert kuncheva_index(len(a), len(a), 100) == pytest.approx(1.0)
+    assert rank_biased_overlap(a, b) < 0.75
+    assert rank_biased_overlap(a, a) == pytest.approx(1.0, abs=1e-9)

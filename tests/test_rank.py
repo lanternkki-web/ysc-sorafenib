@@ -531,7 +531,9 @@ def test_the_tie_break_is_used_wherever_rspi_decides_order():
 
     for mod in (rank, rank_results, baselines):
         src = inspect.getsource(mod)
-        assert "rspi_ordered" in src, "{} ยังเรียงด้วย rspi ดิบ".format(mod.__name__)
+        assert ("sort_key" in src or "rspi_sort_key" in src), (
+            "{} ยังเรียงด้วยค่า rspi ดิบ ไม่ได้ใช้คีย์ที่มีตัวตัดสินเสมอ"
+            .format(mod.__name__))
 
 
 def test_select_top_k_uses_the_tie_break():
@@ -539,9 +541,104 @@ def test_select_top_k_uses_the_tie_break():
 
     # สองตัวอยู่ชั้นเดียวกัน crowding เท่ากัน RSPI เท่ากันเป๊ะ
     a = RankedMolecule(index=0, percentile_craf=60.0, percentile_vegfr2=10.0,
-                       rspi=50.0, passes=True, front_rank=1, crowding=1.0)
+                       rspi=50.0, rspi_pw=32.4, passes=True,
+                       front_rank=1, crowding=1.0)
     b = RankedMolecule(index=1, percentile_craf=90.0, percentile_vegfr2=40.0,
-                       rspi=50.0, passes=True, front_rank=1, crowding=1.0)
+                       rspi=50.0, rspi_pw=48.6, passes=True,
+                       front_rank=1, crowding=1.0)
 
     assert select_top_k([a, b], 1) == [1], "ไม่ได้เลือกตัวที่จับ C-RAF แน่นกว่า"
     assert select_top_k([b, a], 1) == [1], "ผลขึ้นกับลำดับที่ใส่เข้ามา"
+
+
+# ===========================================================================
+# สูตรหลักใหม่ — potency-weighted RSPI  (ธ.ค. 2569)
+# ===========================================================================
+
+def test_potency_weighted_rspi_matches_the_formula():
+    """PW-RSPI = (C/100)² · (100 − V) ตรงตามสูตรที่ประกาศไว้"""
+    from src.rank import rspi_potency_weighted
+
+    assert rspi_potency_weighted(100.0, 0.0) == pytest.approx(100.0)
+    assert rspi_potency_weighted(0.0, 0.0) == pytest.approx(0.0)
+    assert rspi_potency_weighted(100.0, 100.0) == pytest.approx(0.0)
+    assert rspi_potency_weighted(90.0, 80.0) == pytest.approx(16.2)
+    assert rspi_potency_weighted(50.0, 50.0) == pytest.approx(12.5)
+
+
+def test_potency_weighted_rspi_separates_what_the_difference_merged():
+    """
+    🔴 เหตุผลทั้งหมดที่เปลี่ยนสูตร — อาจารย์ทักไว้ 30 พ.ย. 2569
+
+    สูตรเดิมให้ (90, 80) กับ (30, 20) ค่าเท่ากันเป๊ะ ทั้งที่ตัวแรก
+    จับ C-RAF แน่นกว่ามาก สูตรใหม่ต้องแยกสองตัวนี้ออก และต้องเลือกตัวแรก
+    """
+    from src.rank import rspi, rspi_potency_weighted
+
+    assert rspi(90.0, 80.0) == rspi(30.0, 20.0)
+    assert rspi_potency_weighted(90.0, 80.0) > rspi_potency_weighted(30.0, 20.0)
+
+
+def test_potency_weighted_rspi_keeps_the_pareto_direction():
+    """
+    เพิ่มตาม C และลดตาม V เหมือนสูตรเดิม จึงไม่ทำให้ชั้น Pareto เปลี่ยน
+
+    ข้อนี้คือเหตุผลที่บอกได้ว่าการเปลี่ยนสูตร "ไม่ได้เปลี่ยนว่าใครถูก
+    ครอบงำ" เปลี่ยนแค่การเรียงภายในชั้นเดียวกัน
+    """
+    from src.rank import rspi_potency_weighted as pw
+
+    for c in (10.0, 50.0, 99.0):
+        for v in (10.0, 50.0, 99.0):
+            assert pw(c + 1.0, v) > pw(c, v)
+            assert pw(c, v + 1.0) < pw(c, v)
+
+
+def test_pw_tie_break_never_swaps_values_that_really_differ():
+    """
+    🔴 เทสต์ที่กันบั๊กซึ่งมองไม่เห็นจากไฟล์ผล
+
+    ถ้าทำตัวตัดสินเสมอแบบ "บวกตัวแก้ไขจิ๋ว ๆ" เหมือนสูตรเดิม ตัวแก้ไข
+    (ใหญ่สุด 1e-4) จะใหญ่กว่าช่องว่างจริงที่เล็กที่สุดของ PW-RSPI
+    (วัดบนข้อมูลจริงได้ 2.13e-7) แล้วสลับอันดับของตัวที่ค่าต่างกันจริง
+    คีย์สองชั้นต้องไม่มีปัญหานั้น
+    """
+    from src.rank import rspi_potency_weighted as pw
+    from src.rank import rspi_pw_sort_key as key
+
+    # คู่ที่ค่าต่างกันนิดเดียว — ตัวที่ค่าสูงกว่าต้องมาก่อนเสมอ
+    a, b = (40.0, 10.0), (40.001, 10.0)
+    assert pw(*b) > pw(*a)
+    assert key(*b) < key(*a)          # คีย์น้อยกว่า = อันดับดีกว่า
+
+    # ค่าเท่ากันเป๊ะ -> ตัดสินด้วยเปอร์เซ็นไทล์ C-RAF ที่สูงกว่า
+    lo, hi = (50.0, 50.0), (100.0, 87.5)
+    assert pw(*lo) == pytest.approx(pw(*hi))
+    assert key(*hi) < key(*lo)
+
+
+def test_rspi_variant_is_chosen_by_config_and_unknown_names_fail_loudly():
+    from src.rank import DEFAULT_RSPI_VARIANT, rspi_variant, rspi_variant_from_config
+
+    # สูตรที่ลงทะเบียนไว้ล่วงหน้าเป็นค่าเริ่มต้น ตามที่ตัดสินใจ 10 ธ.ค. 2569
+    assert DEFAULT_RSPI_VARIANT == "difference"
+    assert rspi_variant("difference")[0](90.0, 80.0) == pytest.approx(10.0)
+    assert rspi_variant("potency_weighted")[0](90.0, 80.0) == pytest.approx(16.2)
+
+    cfg = {"analysis": {"rspi": {"variant": "potency_weighted"}}}
+    assert rspi_variant_from_config(cfg)[0](90.0, 80.0) == pytest.approx(16.2)
+    # ไม่มีคีย์เลย -> ใช้สูตรที่ลงทะเบียนไว้
+    assert rspi_variant_from_config({})[0](90.0, 80.0) == pytest.approx(10.0)
+
+    with pytest.raises(ValueError):
+        rspi_variant("pw")            # พิมพ์ผิดต้องฟ้อง ไม่ใช่เงียบ
+
+
+def test_both_formulas_are_always_computed():
+    """สูตรเดิมถูกลงทะเบียนไว้ล่วงหน้า จึงต้องมีในผลลัพธ์เสมอ"""
+    from src.rank import rank_molecules
+
+    mols = rank_molecules([90.0, 30.0], [80.0, 20.0], 50.0, 50.0,
+                          apply_constraints=False)
+    assert [m.rspi for m in mols] == [10.0, 10.0]
+    assert mols[0].rspi_pw > mols[1].rspi_pw
