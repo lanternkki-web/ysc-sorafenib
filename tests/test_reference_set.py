@@ -713,15 +713,19 @@ def test_receptor_with_box_and_file_is_ready(tmp_path):
         "pdbqt": str(f)}) is None
 
 
-def test_real_config_set2_craf_is_not_ready_but_vegfr2_is():
+def test_real_config_set2_craf_and_vegfr2_are_both_ready():
     """
-    สถานะจริงของโครงงาน ณ ตอนนี้: VEGFR2 มีโครงสร้างผลึกสองตัว
-    แต่ C-RAF มีแค่ homology model ตัวเดียว จึงทำ CRR ได้เฉพาะ VEGFR2
-    เทสต์นี้จะแดงทันทีถ้าวันหนึ่งมีคนเตรียม craf_9o0v เสร็จ
-    ซึ่งเป็นสัญญาณให้กลับมาเปิดใช้งาน ไม่ใช่ความผิดพลาด
+    สถานะจริงของโครงงาน: ทั้ง VEGFR2 (3WZD) และ C-RAF (9O0V) มีโครงสร้าง
+    ชุดที่ 2 ที่เตรียมเสร็จแล้ว (คำนวณกล่อง docking + redock ลิแกนด์ร่วมผลึก
+    กลับเข้าช่องผ่านเกณฑ์) จึงทำ CRR ได้ทั้งสองเป้าหมาย
+
+    🔴 ย้ำข้อจำกัดที่ต้องเขียนในรายงาน: craf_9o0v เป็น 9O0V กลายพันธุ์ DFG-in
+    ลิแกนด์ร่วมผลึกเป็น type I.5 (PLX4720) ไม่ใช่ type II อย่างซอราเฟนิบ
+    redock ที่ผ่าน (1.72 Å) จึงยืนยันแค่ท่า type I.5 ไม่ใช่ท่าที่ซอราเฟนิบจับ
+    ใช้เป็นชุดทดสอบความสม่ำเสมอเท่านั้น (set 2) ตามที่ config กำหนด
     """
     recs = CONFIG["receptors"]
-    assert receptor_not_ready("craf_9o0v", recs["craf_9o0v"]) is not None
+    assert receptor_not_ready("craf_9o0v", recs["craf_9o0v"]) is None
     assert receptor_not_ready("vegfr2_3wzd", recs["vegfr2_3wzd"]) is None
 
 
@@ -807,16 +811,38 @@ def test_set2_filenames_do_not_overwrite_set1(tmp_path):
         assert (out / name).exists(), name
 
 
-def test_set2_skips_the_target_without_a_usable_receptor(tmp_path, capsys):
+def test_set2_now_processes_craf_after_prep(tmp_path, capsys):
     """
-    C-RAF ไม่มี receptor ชุดที่ 2 ที่ใช้ได้ ต้องข้ามและบอกเหตุผล
-    ไม่ใช่ล้มทั้งคำสั่ง เพราะครึ่งที่ทำได้ยังมีความหมายทางวิทยาศาสตร์
+    craf_9o0v เตรียมเสร็จแล้ว ชุดที่ 2 จึงต้องทำ C-RAF ด้วย ไม่ข้าม
+    (ก่อนหน้านี้ข้ามเพราะยังไม่ได้คำนวณกล่อง docking)
     """
     out, wl = tmp_path / "o", tmp_path / "w"
     assert _run_ref(tmp_path, out, wl, ["--set", "2"]) == 0
     text = capsys.readouterr().out
+    assert "ข้าม craf_9o0v" not in text
+    assert (wl / "reference_craf_set2.csv").exists()
+    assert (wl / "reference_vegfr2_set2.csv").exists()
+
+
+def test_set2_still_skips_a_receptor_that_is_not_ready(tmp_path, capsys):
+    """
+    กลไก "ข้ามตัวที่ยังไม่พร้อม" ต้องยังทำงาน ไม่ใช่ล้มทั้งคำสั่ง
+    จำลองด้วย config ที่ลบกล่อง docking ของ craf_9o0v ออก (center/size = null)
+    """
+    import yaml
+
+    cfg = yaml.safe_load(open("config/config.yaml", encoding="utf-8"))
+    cfg["receptors"]["craf_9o0v"]["center"] = None
+    cfg["receptors"]["craf_9o0v"]["size"] = None
+    cfg_path = tmp_path / "config_craf_notready.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+
+    out, wl = tmp_path / "o", tmp_path / "w"
+    assert _run_ref(tmp_path, out, wl, ["--set", "2", "--config", str(cfg_path)]) == 0
+    text = capsys.readouterr().out
     assert "ข้าม craf_9o0v" in text
     assert not (wl / "reference_craf_set2.csv").exists()
+    assert (wl / "reference_vegfr2_set2.csv").exists()
 
 
 # ===========================================================================

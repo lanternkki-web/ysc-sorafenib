@@ -174,11 +174,12 @@ def test_braf_is_excluded_from_the_validation_docking():
     assert "craf_model" in names and "vegfr2_4asd" in names
 
 
-def test_set2_adds_only_the_ready_second_structure():
+def test_set2_includes_both_ready_second_structures():
+    # เตรียม craf_9o0v เสร็จแล้ว (คำนวณกล่อง + redock ผ่าน) จึงเข้าชุดที่ 2 ด้วย
+    # ทั้งคู่ — ก่อนหน้านี้มีแต่ vegfr2_3wzd เพราะ C-RAF ชุดที่ 2 ยังไม่พร้อม
     names = [n for n, _t in usable_receptors(CONFIG, [1, 2])]
     assert "vegfr2_3wzd" in names
-    # craf_9o0v ยังไม่ได้คำนวณกล่อง จึงต้องไม่ถูกเลือก
-    assert "craf_9o0v" not in names
+    assert "craf_9o0v" in names
 
 
 def test_every_chosen_receptor_is_a_ranked_target():

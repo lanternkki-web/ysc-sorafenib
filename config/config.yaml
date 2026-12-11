@@ -276,12 +276,19 @@ receptors:
     description: "C-RAF จาก 9O0V (ชุดที่สอง ใช้ทดสอบความสม่ำเสมอเท่านั้น)"
     pdbqt: "receptors/craf_9o0v.pdbqt"
     pdb_id: "9O0V"
-    center: null        # ⬜ ยังไม่ได้คำนวณ
-    size:   null        # ⬜ ยังไม่ได้คำนวณ
-    redocking_validated: false
-    note: "กลายพันธุ์ Y340D/Y341D และเป็น complex กับ MEK1 ต้องลบส่วนที่ไม่เกี่ยวออกก่อน
-           ลิแกนด์คือ PLX4720 (type I.5) ซึ่งน่าจะเป็น DFG-in ไม่ตรงกับท่าที่ซอราเฟนิบต้องการ
-           ใช้เป็นชุดทดสอบความสม่ำเสมอเท่านั้น ห้ามใช้คัดเลือก และต้องบันทึกเป็นข้อจำกัด"
+    chain: "A"
+    center: [-28.260, 73.319, -6.285]
+    size:   [24, 23, 28]
+    ref_ligand: "refs/craf_9o0v_ligand.sdf"
+    conformational_state: "DFG-in"
+    redocking_validated: true
+    redock_rmsd: 1.72
+    note: "กลายพันธุ์ Y340D/Y341D และเป็น complex กับ MEK1 ตัด chain ฝั่ง MEK1 ออกแล้ว (ใช้ chain A)
+           redock PLX4720 (ลิแกนด์ร่วมผลึก type I.5) กลับเข้าช่องได้ RMSD 1.72 Å (< 2.0) ท่าอันดับ 1
+           🔴 redock นี้ยืนยันแค่ว่า protocol สร้างท่าของ PLX4720 (type I.5, DFG-in) ได้ถูก
+           ไม่ได้ยืนยันท่าการจับแบบ type II / DFG-out ที่ซอราเฟนิบใช้ — 9O0V ไม่มีลิแกนด์ type II
+           ร่วมผลึกจึงตรวจจุดนั้นไม่ได้ ดังนั้นคะแนน docking ของโครงสร้างนี้เทียบกับซอราเฟนิบ
+           โดยตรงไม่ได้ ใช้เป็นชุดทดสอบความสม่ำเสมอ (set 2) เท่านั้น ห้ามใช้คัดเลือก/จัดอันดับ"
 
   vegfr2_3wzd:
     target: VEGFR2
