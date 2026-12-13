@@ -1,42 +1,5 @@
 # -*- coding: utf-8 -*-
-"""
-validation_set.py — ชุดตรวจสมมติฐานจากฤทธิ์ที่วัดจริง
-
-ปัญหาที่ไฟล์นี้แก้
----------------------------------------------------------------------------
-ตอนที่ 9 เทียบวิธีต่าง ๆ ด้วยเกณฑ์ "ผ่านเกณฑ์เทียบซอราเฟนิบ" ซึ่งเป็นเกณฑ์
-ที่**นิยามโดยวิธีของเราเอง** วิธีของเราจึงชนะโดยอัตโนมัติ ไม่ว่าจะดีจริงหรือไม่
-
-การจะตอบว่าดีจริงไหม ต้องมีเกณฑ์ที่มาจากข้างนอก — ซึ่งก็คือ **ฤทธิ์ IC50
-ที่วัดจริงในห้องปฏิบัติการ** และบันทึกไว้ใน ChEMBL
-
-ชุดนี้คืออะไร
----------------------------------------------------------------------------
-สารที่มีค่า IC50 วัดจริง **ทั้ง C-RAF และ VEGFR2** (ไฟล์ overlap ของตอนที่ 4)
-สารกลุ่มนี้มีค่า `delta_pIC50 = pIC50(C-RAF) - pIC50(VEGFR2)` ซึ่งก็คือ
-"ความเลือกจำเพาะที่วัดได้จริง" — สูง = เลือกจำเพาะ C-RAF มากกว่า
-
-สมมติฐาน 3.1 ของโครงงานคือ **RSPI ที่เราคำนวณจาก docking ต้องสัมพันธ์
-ทางบวกกับ delta_pIC50 ที่วัดจริง** ถ้าไม่สัมพันธ์ ก็แปลว่าการจัดอันดับ
-ทั้งหมดไม่ได้สะท้อนความจริงทางชีวภาพ ซึ่งต้องรายงานตามตรง
-
-🔴 ทำไมต้องแยก source เป็น 'validation'
----------------------------------------------------------------------------
-สารกลุ่มนี้ต้อง **ไม่อยู่ในสองกลุ่มนี้**:
-
-1. **ไม่ใช่สารอ้างอิง** — ถ้าปนเข้าไปในชุดที่ใช้สร้างสเกลเปอร์เซ็นไทล์
-   เราจะเอาสารชุดเดียวกันมาสร้างสเกลแล้ววัดตัวมันเอง ผลจะดูดีเกินจริง
-
-2. **ไม่ใช่ผู้สมัคร** — สารพวกนี้เป็นยาที่มีอยู่แล้ว ไม่ใช่อนุพันธ์ที่เราสร้าง
-   ถ้าปนเข้าไปในตารางอันดับ จะกลายเป็นว่าเรา "ค้นพบ" ยาที่คนอื่นค้นพบแล้ว
-
-จึงติดป้าย source = 'validation' และ rank_results ตัดออกจากทั้งสองทาง
-
-ใช้งาน
----------------------------------------------------------------------------
-    python -m src.cli validation-set          # เตรียมและสร้างคิวงาน
-    python -m src.cli dock                    # ~86 งาน ไม่กี่นาที
-"""
+"""เตรียมชุดตรวจสอบจากสารที่มีค่า IC50 ที่วัดจริงครบทั้งสองเป้าหมาย"""
 
 from __future__ import annotations
 
@@ -48,6 +11,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .errors import SetupError
+from .worklist_csv import write_ligand_table, write_receptor_worklist
 
 # ป้ายที่ใช้แยกสารกลุ่มนี้ออกจากสารอ้างอิงและผู้สมัคร
 VALIDATION_SOURCE = "validation"
@@ -187,34 +151,13 @@ def usable_receptors(
 
 
 def write_ligand_csv(rows: Sequence[Mapping[str, Any]], path: str | Path) -> Path:
-    """ไฟล์ ligand_id + smiles ที่ load_reference_ligands อ่านได้"""
-    p = Path(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "w", newline="", encoding="utf-8-sig") as fh:
-        w = csv.DictWriter(fh, fieldnames=VALIDATION_FIELDS, extrasaction="ignore")
-        w.writeheader()
-        for r in rows:
-            w.writerow({k: r.get(k, "") for k in VALIDATION_FIELDS})
-    return p
+    return write_ligand_table(rows, path, VALIDATION_FIELDS)
 
 
 def write_worklist(
     rows: Sequence[Mapping[str, Any]], receptor: str, path: str | Path
 ) -> Path:
-    """
-    worklist ที่จับสารทุกตัวเข้ากับ receptor หนึ่งตัว
-
-    ต่างจากชุดอ้างอิงตรงที่สารกลุ่มนี้ต้อง dock **ทุกเป้าหมาย** เพราะต้องใช้
-    คะแนนทั้งสองด้านมาคำนวณ RSPI แล้วเทียบกับ delta_pIC50 ที่วัดจริง
-    """
-    p = Path(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(["ligand_id", "receptor"])
-        for r in rows:
-            w.writerow([r["ligand_id"], receptor])
-    return p
+    return write_receptor_worklist(rows, receptor, path)
 
 
 def format_report(report: ValidationReport) -> str:

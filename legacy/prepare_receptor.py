@@ -194,7 +194,7 @@ def main():
 
     print(f"{'=' * 56}")
     print("\nขั้นต่อไป — เติมไฮโดรเจนที่ pH 7.4:\n")
-    print(f"  pdb2pqr30 --ff=AMBER --with-ph=7.4 \\")
+    print("  pdb2pqr30 --ff=AMBER --with-ph=7.4 \\")
     print(f"      --pdb-output={out}/{args.name}_h.pdb \\")
     print(f"      {clean} {out}/{args.name}.pqr\n")
 

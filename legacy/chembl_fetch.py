@@ -214,7 +214,7 @@ def main():
         print(f"[{gene} / {meta['label']}] accession {meta['accession']}")
         tgts = resolve_targets(meta["accession"])
         if not tgts:
-            print(f"    ⚠ หา target ไม่เจอ — ข้าม\n")
+            print("    ⚠ หา target ไม่เจอ — ข้าม\n")
             continue
         tids = [t["target_chembl_id"] for t in tgts]
         print(f"    target_chembl_id: {', '.join(tids)}")

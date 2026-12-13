@@ -605,7 +605,7 @@ def analyse_size_confounder(
     แถว "ข้ามเป้าหมาย" คือหัวใจ — ถ้าเปอร์เซ็นไทล์ C-RAF ทำนายฤทธิ์ของ
     VEGFR2 ได้พอ ๆ กับของ C-RAF เอง แปลว่าคะแนนไม่ได้วัดความจำเพาะ
     """
-    from .evaluate import bootstrap_ci, spearman
+    from .evaluate import bootstrap_ci
 
     delta = [a - b for a, b in zip(pic50_craf, pic50_vegfr2)]
     ha = list(heavy_atoms)

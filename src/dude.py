@@ -1,44 +1,8 @@
 # -*- coding: utf-8 -*-
-"""
-dude.py — ตรวจสอบว่า docking แยกสารออกฤทธิ์จากสารหลอกได้จริงไหม
+"""ประเมินการแยก actives และ decoys ด้วยชุด DUD-E
 
-คำถามที่ไฟล์นี้ตอบ
----------------------------------------------------------------------------
-ทั้งโครงงานตั้งอยู่บนสมมติฐานเดียวว่า **คะแนน docking บอกอะไรได้**
-ถ้าคะแนนเป็นเพียงตัวเลขสุ่ม การจัดอันดับ การทำ Pareto front และข้อสรุป
-ทั้งหมดก็ไม่มีความหมาย แต่ไม่มีอะไรในผลลัพธ์ที่จะฟ้องให้เห็น
-
-DUD-E คือชุดข้อมูลมาตรฐานที่ให้ **สารที่ออกฤทธิ์จริง** กับ **สารหลอก**
-ที่มีคุณสมบัติทางกายภาพใกล้เคียงกันแต่โครงสร้างต่างกัน ถ้าวิธี docking
-ของเราใช้ได้จริง มันต้องให้คะแนนสารที่ออกฤทธิ์ดีกว่าสารหลอกอย่างเป็นระบบ
-
-🔴 สิ่งที่ตรวจพบแล้วต้องรายงานตามตรง
----------------------------------------------------------------------------
-DUD-E มี 102 เป้าหมาย ในนั้นมี
-
-    vgfr2  = VEGFR2   ✅ ตรงกับเป้าหมายรองของเรา
-    braf   = B-RAF    ✅ เป็นญาติใกล้ชิดของ C-RAF
-    raf1   = C-RAF    ❌ **ไม่มี**
-
-แปลว่า **ตรวจสอบ C-RAF โดยตรงไม่ได้** ซึ่งเป็นข้อจำกัดที่ต้องเขียนในรายงาน
-ไม่ใช่ซ่อนไว้ ทางออกที่ซื่อสัตย์ที่สุดคือตรวจ VEGFR2 (ซึ่งทำได้เต็มที่)
-และตรวจ B-RAF เพื่อแสดงว่า **วิธีการ** ใช้ได้กับไคเนสตระกูล RAF
-แต่ต้องระบุชัดว่าไม่ได้ตรวจตัวแบบจำลอง C-RAF เอง
-
-🔴 เรื่องขนาดข้อมูล
----------------------------------------------------------------------------
-VEGFR2 มี 409 actives กับ 24,950 decoys ถ้า dock ทั้งหมดคือ 1,007 CPU-hours
-(63 ชั่วโมงบน 16 process) ซึ่งมากกว่าที่ใช้ไปทั้งโครงงานจนถึงตอนนี้
-
-จึงสุ่ม decoys มาส่วนหนึ่ง และ **ต้องระบุจำนวนที่ใช้ทุกครั้งที่รายงาน**
-เพราะค่า EF ขึ้นกับสัดส่วน actives:decoys โดยตรง เทียบข้ามงานที่ใช้
-สัดส่วนต่างกันไม่ได้ ส่วนค่า AUC ไม่ขึ้นกับสัดส่วน จึงใช้เป็นค่าหลัก
-
-ใช้งาน
----------------------------------------------------------------------------
-    python -m src.cli dude --prepare        # ดาวน์โหลด สุ่ม สร้างคิวงาน
-    python -m src.cli dock                  # รัน docking
-    python -m src.cli dude --report         # คำนวณ AUC และ EF
+DUD-E ไม่มีชุด RAF1 จึงตรวจ C-RAF โดยตรงไม่ได้ สัดส่วน actives ต่อ decoys
+มีผลต่อ enrichment factor จึงต้องอ่านคู่กับขนาดตัวอย่างที่รายงาน
 """
 
 from __future__ import annotations
@@ -54,6 +18,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .errors import SetupError
+from .worklist_csv import write_ligand_table, write_receptor_worklist
 
 BASE_URL = "https://dude.docking.org/db/subsets/all"
 
@@ -387,25 +352,13 @@ def verdict(auc: float) -> str:
 # ===========================================================================
 
 def write_ligand_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", newline="", encoding="utf-8-sig") as fh:
-        w = csv.DictWriter(fh, fieldnames=LIGAND_FIELDS, extrasaction="ignore")
-        w.writeheader()
-        for r in rows:
-            w.writerow({k: r.get(k, "") for k in LIGAND_FIELDS})
-    return path
+    return write_ligand_table(rows, path, LIGAND_FIELDS)
 
 
 def write_worklist(
     rows: Sequence[Mapping[str, Any]], receptor: str, path: Path
 ) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(["ligand_id", "receptor"])
-        for r in rows:
-            w.writerow([r["ligand_id"], receptor])
-    return path
+    return write_receptor_worklist(rows, receptor, path)
 
 
 def read_labels(path: Path) -> dict[str, int]:
