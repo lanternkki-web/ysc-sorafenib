@@ -1,0 +1,295 @@
+{
+  "section": "3.2 สำรวจคะแนนเสมอในคลังอนุพันธ์",
+  "specification": "FixSORA_RSPI_Chapter3.pdf (16 ธ.ค. 2026) หน้า 5 ข้อ 3.2 และหน้า 6",
+  "source_file": "data/processed/ranking.csv",
+  "source_sha256": "dfa017f6e5aeef52d49a7d9e98eb647c4a4b30c45b62d9cb1885e1d033d243da",
+  "source_unmodified_after_read": true,
+  "docking_round": 1,
+  "receptors": {
+    "craf": "craf_model",
+    "vegfr2": "vegfr2_4asd"
+  },
+  "limitation": "ผลนี้ผูกกับชุดอ้างอิงของตัวรับรอบที่ 1 ต้องรันซ้ำกับข้อมูลชุดที่สองเมื่อ craf_9o0v ถูก dock แล้ว",
+  "methods": {
+    "M1": "C - V",
+    "M2": "0.6C - 0.4V",
+    "M3": "lexicographic (C - V, C)"
+  },
+  "precision": {
+    "n_reference_craf": 650,
+    "n_reference_vegfr2": 648,
+    "grid_step_craf_pct": 0.07692307692307693,
+    "grid_step_vegfr2_pct": 0.07716049382716049,
+    "note": "เปอร์เซ็นไทล์ใน ranking.csv ปัดเหลือ 2 ตำแหน่ง แต่การเรียงใช้ค่าเต็ม จึงย้อนค่าจริงด้วย percentile_exact() ก่อนนับเสมอ ตามที่เอกสารหน้า 2 สั่งให้ใช้ค่าก่อนปัดเศษ"
+  },
+  "data_check": {
+    "rows_in_ranking_csv": 3323,
+    "rows_with_source_legacy_import": 3322,
+    "excluded_by_source": {
+      "reference_ligand": 1
+    },
+    "expected_library_size_from_previous_report": 3322,
+    "matches_previous_report": true,
+    "duplicate_molecule_ids": 0,
+    "duplicate_inchikeys": 0,
+    "rows_missing_either_score": 0,
+    "note": "ranking.csv มีเฉพาะสารที่มีคะแนนครบทั้งสองเป้าหมายอยู่แล้ว สารที่ขาดคะแนนถูกคัดออกตั้งแต่ขั้น rank_results จึงไม่ปรากฏที่นี่ ไม่ได้แทนค่าขาดด้วยศูนย์"
+  },
+  "counts_the_document_asks_for": {
+    "n_groups_with_duplicate_D": 134,
+    "n_molecules_in_those_groups": 278,
+    "pct_molecules_in_those_groups": 8.368,
+    "n_pairs_with_equal_D": 154,
+    "n_pairs_with_equal_D_and_differing_C": 9,
+    "largest_group_size": 3,
+    "group_size_histogram": {
+      "2": 124,
+      "3": 10
+    }
+  },
+  "per_method_tie_structure": {
+    "M1": {
+      "n_distinct_scores": 3178,
+      "n_tie_groups": 134,
+      "n_molecules_in_tie_groups": 278,
+      "n_tied_pairs_unordered": 154,
+      "tie_rate_pct": 0.002791786563928921
+    },
+    "M2": {
+      "n_distinct_scores": 3181,
+      "n_tie_groups": 131,
+      "n_molecules_in_tie_groups": 272,
+      "n_tied_pairs_unordered": 151,
+      "tie_rate_pct": 0.0027374011113848514
+    },
+    "M3": {
+      "n_distinct_scores": 3187,
+      "n_tie_groups": 125,
+      "n_molecules_in_tie_groups": 260,
+      "n_tied_pairs_unordered": 145,
+      "tie_rate_pct": 0.0026286302062967113
+    }
+  },
+  "existing_tie_breaker_in_pipeline": {
+    "function": "src/rank.py::rspi_ordered",
+    "formula": "D + (2*[C >= V] - 1) * max(C, V) / 1e6",
+    "used_by": "src/rank_results.py:306 — จึงเป็นกฎที่ผลรอบที่ 1 ใช้ไปแล้ว",
+    "n_resolvable_pairs": 9,
+    "n_where_it_agrees_with_M3": 0,
+    "why_it_disagrees": "พจน์ตัดเสมอมีเครื่องหมายกลับด้านเมื่อ C < V คือกลายเป็น −max(C,V)/1e6 = −V/1e6 เมื่อ D เท่ากัน C ที่สูงกว่าย่อมมาคู่กับ V ที่สูงกว่า พจน์จึงยิ่งติดลบ ทำให้สารที่ C สูงกว่าได้อันดับแย่ลง ตรงข้ามกับกติกาของ M3 ในบริเวณ C >= V ทิศทางถูกต้อง แต่บริเวณนั้นไม่มีคู่ที่แยกได้เลยสักคู่",
+    "docstring_figure_check": {
+      "docstring_claims": "1,244 / 3,323 = 37.4% ชนกันเป๊ะ ลดเหลือ 7.8%",
+      "n_tied_on_reported_2dp_rspi": 1279,
+      "pct_tied_on_reported_2dp_rspi": 38.5,
+      "n_tied_on_exact_D": 278,
+      "pct_tied_on_exact_D": 8.4,
+      "n_in_identical_CV_cell": 260,
+      "pct_in_identical_CV_cell": 7.8,
+      "finding": "ตัวเลข 37.4% ทำซ้ำได้เฉพาะเมื่อนับบน rspi ที่ปัดเหลือ 2 ตำแหน่งแล้ว ไม่ใช่ค่าเต็มที่การเรียงใช้จริง ส่วนตัวเลข 7.8% ตรงกับขีดจำกัดค่าเต็ม ทั้งสองจึงเป็นคนละความละเอียดกัน และไม่ควรอ่านเป็นคู่ก่อน/หลัง ค่าก่อนที่ถูกต้องคือ 8.4% ตัวตัดเสมอจึงมีผลได้มากที่สุด 0.6 จุด ไม่ใช่ 29.6 จุด"
+    }
+  },
+  "method_comparisons": {
+    "M2_vs_M1": {
+      "tie_resolution": {
+        "tied_pairs_in_baseline": 154,
+        "pairs_separated": 9,
+        "trr_pct": 5.8441558441558445,
+        "restricted_pairs_C_differs": 9,
+        "restricted_pairs_higher_C_ordered_first": 9,
+        "restricted_pct": 100.0
+      },
+      "rank_inversion": {
+        "pairs_with_differing_baseline": 5516027,
+        "pairs_inverted": 466568,
+        "rir_pct": 8.458406748190319,
+        "pairs_that_became_tied": 6
+      }
+    },
+    "M3_vs_M1": {
+      "tie_resolution": {
+        "tied_pairs_in_baseline": 154,
+        "pairs_separated": 9,
+        "trr_pct": 5.8441558441558445,
+        "restricted_pairs_C_differs": 9,
+        "restricted_pairs_higher_C_ordered_first": 9,
+        "restricted_pct": 100.0
+      },
+      "rank_inversion": {
+        "pairs_with_differing_baseline": 5516027,
+        "pairs_inverted": 0,
+        "rir_pct": 0.0,
+        "pairs_that_became_tied": 0
+      }
+    }
+  },
+  "pairs_M3_reorders": {
+    "n": 9,
+    "all_lie_in_region_C_lt_V": true,
+    "best_round1_rank_involved": 500,
+    "n_touching_the_passing_set": 0,
+    "pairs": [
+      {
+        "D": -12.222222222222221,
+        "higher_C": {
+          "molecule_id": "1190",
+          "C": 85.0,
+          "V": 97.22222222222223,
+          "round1_rank": 501,
+          "passes": false
+        },
+        "lower_C": {
+          "molecule_id": "2772",
+          "C": 60.0,
+          "V": 72.22222222222223,
+          "round1_rank": 500,
+          "passes": false
+        },
+        "both_in_region_C_lt_V": true
+      },
+      {
+        "D": -27.014719848053183,
+        "higher_C": {
+          "molecule_id": "2049",
+          "C": 27.76923076923077,
+          "V": 54.78395061728395,
+          "round1_rank": 885,
+          "passes": false
+        },
+        "lower_C": {
+          "molecule_id": "1968",
+          "C": 2.769230769230769,
+          "V": 29.78395061728395,
+          "round1_rank": 884,
+          "passes": false
+        },
+        "both_in_region_C_lt_V": true
+      },
+      {
+        "D": -27.64909781576448,
+        "higher_C": {
+          "molecule_id": "2227",
+          "C": 58.30769230769231,
+          "V": 85.95679012345678,
+          "round1_rank": 914,
+          "passes": false
+        },
+        "lower_C": {
+          "molecule_id": "1467",
+          "C": 8.307692307692308,
+          "V": 35.95679012345679,
+          "round1_rank": 913,
+          "passes": false
+        },
+        "both_in_region_C_lt_V": true
+      },
+      {
+        "D": -36.45536562203229,
+        "higher_C": {
+          "molecule_id": "2031",
+          "C": 61.53846153846154,
+          "V": 97.99382716049382,
+          "round1_rank": 1344,
+          "passes": false
+        },
+        "lower_C": {
+          "molecule_id": "702",
+          "C": 36.53846153846154,
+          "V": 72.99382716049382,
+          "round1_rank": 1343,
+          "passes": false
+        },
+        "both_in_region_C_lt_V": true
+      },
+      {
+        "D": -39.96913580246913,
+        "higher_C": {
+          "molecule_id": "455",
+          "C": 50.0,
+          "V": 89.96913580246914,
+          "round1_rank": 1529,
+          "passes": false
+        },
+        "lower_C": {
+          "molecule_id": "1549",
+          "C": 0.0,
+          "V": 39.96913580246913,
+          "round1_rank": 1528,
+          "passes": false
+        },
+        "both_in_region_C_lt_V": true
+      },
+      {
+        "D": -44.65954415954416,
+        "higher_C": {
+          "molecule_id": "3140",
+          "C": 44.69230769230769,
+          "V": 89.35185185185185,
+          "round1_rank": 1778,
+          "passes": false
+        },
+        "lower_C": {
+          "molecule_id": "145",
+          "C": 19.692307692307693,
+          "V": 64.35185185185185,
+          "round1_rank": 1777,
+          "passes": false
+        },
+        "both_in_region_C_lt_V": true
+      },
+      {
+        "D": -48.149097815764485,
+        "higher_C": {
+          "molecule_id": "3314",
+          "C": 50.30769230769231,
+          "V": 98.45679012345678,
+          "round1_rank": 1958,
+          "passes": false
+        },
+        "lower_C": {
+          "molecule_id": "1499",
+          "C": 0.3076923076923077,
+          "V": 48.45679012345679,
+          "round1_rank": 1957,
+          "passes": false
+        },
+        "both_in_region_C_lt_V": true
+      },
+      {
+        "D": -50.37986704653371,
+        "higher_C": {
+          "molecule_id": "1185",
+          "C": 48.07692307692308,
+          "V": 98.45679012345678,
+          "round1_rank": 2081,
+          "passes": false
+        },
+        "lower_C": {
+          "molecule_id": "116",
+          "C": 23.076923076923077,
+          "V": 73.45679012345678,
+          "round1_rank": 2080,
+          "passes": false
+        },
+        "both_in_region_C_lt_V": true
+      },
+      {
+        "D": -58.06315289648623,
+        "higher_C": {
+          "molecule_id": "2650",
+          "C": 37.46153846153846,
+          "V": 95.5246913580247,
+          "round1_rank": 2449,
+          "passes": false
+        },
+        "lower_C": {
+          "molecule_id": "1479",
+          "C": 12.461538461538462,
+          "V": 70.5246913580247,
+          "round1_rank": 2448,
+          "passes": false
+        },
+        "both_in_region_C_lt_V": true
+      }
+    ]
+  }
+}

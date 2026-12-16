@@ -276,9 +276,15 @@ receptors:
     description: "C-RAF จาก 9O0V (ชุดที่สอง ใช้ทดสอบความสม่ำเสมอเท่านั้น)"
     pdbqt: "receptors/craf_9o0v.pdbqt"
     pdb_id: "9O0V"
-    center: null        # ⬜ ยังไม่ได้คำนวณ
-    size:   null        # ⬜ ยังไม่ได้คำนวณ
-    redocking_validated: false
+    chain: "A"
+    # คำนวณจากลิแกนด์ 324 (PLX4720) 27 อะตอม ใน chain A ด้วย legacy/make_box.py
+    # ขนาดลิแกนด์ 7.6 x 6.2 x 11.6 Å + เผื่อขอบ 8 Å ต่อด้าน
+    center: [-28.260, 73.319, -6.285]
+    size:   [24, 23, 28]
+    ref_ligand: "refs/craf_9o0v_ligand.sdf"
+    conformational_state: "DFG-in"
+    redocking_validated: true
+    redock_rmsd: 1.74
     note: "กลายพันธุ์ Y340D/Y341D และเป็น complex กับ MEK1 ต้องลบส่วนที่ไม่เกี่ยวออกก่อน
            ลิแกนด์คือ PLX4720 (type I.5) ซึ่งน่าจะเป็น DFG-in ไม่ตรงกับท่าที่ซอราเฟนิบต้องการ
            ใช้เป็นชุดทดสอบความสม่ำเสมอเท่านั้น ห้ามใช้คัดเลือก และต้องบันทึกเป็นข้อจำกัด"
@@ -305,7 +311,27 @@ analysis:
   redocking_rmsd_threshold: 2.00
   k_values: [10, 20, 50]
   primary_k: 20
-  bootstrap_rounds: 1000
+  # จำนวนรอบ bootstrap — แยกตามการวิเคราะห์ ไม่ใช่ค่าเดียวใช้ทั้งโครงงาน
+  #
+  # เดิมมีคีย์เดียวชื่อ bootstrap_rounds ทำให้อ่านเหมือนเป็นค่ากลางของทุกการวิเคราะห์
+  # ตรวจแล้วพบว่า 1,000 เป็นค่าที่ src/cascade.py:821 ใช้จริงอยู่ค่าเดียว
+  # ไม่ใช่ค่าค้างที่ลืมอัปเดต จึงคงไว้แล้วตั้งชื่อให้ตรงขอบเขต
+  # และเพิ่มคีย์ของอีกสองการวิเคราะห์ที่ใช้คนละค่าตามเอกสารของตัวเอง
+  #
+  # 🔴 ทั้งสามค่าเป็นคนละการวิเคราะห์ ไม่ได้ขัดกัน ห้ามรวบเป็นค่าเดียว
+  # หัวข้อ 4.6 ของ docs/ผลและอภิปราย.md บันทึกไว้เองว่าดัชนี Kuncheva ไม่ต่อเนื่อง
+  # จำนวนรอบที่ต่างกันจึงให้ข้อสรุปคนละแบบบนข้อมูลชุดเดียวกัน การใช้ค่าผิดขอบเขต
+  # จะเปลี่ยนข้อสรุปโดยที่ไม่มีใครเห็นว่าเปลี่ยนเพราะอะไร
+  bootstrap_rounds: 1000              # cascade (src/cascade.py)
+  bootstrap_rounds_chapter3: 100000   # บทที่ 3 ข้อ 3.4–3.5 — FixSORA_RSPI_Chapter3.pdf หน้า 7
+  bootstrap_rounds_kuncheva: 10000    # Kuncheva — input/ideas/ensemble-ranking-stability-plan.md
+  bootstrap_seed: 42                  # ใช้ร่วมกันทั้งสามการวิเคราะห์
+
+  # Bonferroni สำหรับบทที่ 3 ข้อ 3.5 — เปรียบเทียบผลต่าง 2 คู่ (M3−M1 และ M3−M2)
+  # ระดับรวม 0.05 จึงใช้ช่วง 97.5% ต่อคู่ คือเปอร์เซ็นไทล์ 1.25 และ 98.75
+  chapter3_family_alpha: 0.05
+  chapter3_comparisons: 2
+
   random_baseline_repeats: 100
 
   # น้ำหนักที่กวาดสำหรับวิธี "ผลรวมถ่วงน้ำหนัก" (ตอนที่ 9)

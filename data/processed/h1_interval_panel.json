@@ -1,0 +1,24 @@
+{
+  "reference_counts": [
+    639,
+    640
+  ],
+  "scored_structures": 41,
+  "comparable_scored_pairs": 717,
+  "correctly_ordered_rspi": 363,
+  "tied_rspi": 0,
+  "correctly_ordered_craf": 342,
+  "tied_craf": 3,
+  "compound_documents": 104,
+  "unique_structures": 103,
+  "original_overlap": 41,
+  "new_structures": 62,
+  "new_with_finite_bound": 21,
+  "informative_direction": 61,
+  "comparable_pairs": 1344,
+  "total_pairs": 5253,
+  "raw_sha256": {
+    "RAF1": "e0280442ac7f2bdb9a7836733c6c6908f77d9cf013a636942c61896a74611a06",
+    "KDR": "f4fd949e1bb3186ddf5088b6692e1f4f45b72e4e6f36590abef89a45cec474e8"
+  }
+}

@@ -1,0 +1,684 @@
+{
+  "section": "3.3 เปรียบเทียบรายชื่อ Top-K จาก M1-M3",
+  "specification": "FixSORA_RSPI_Chapter3.pdf (16 ธ.ค. 2026) หน้า 5 ข้อ 3.3",
+  "source_file": "data/processed/ranking.csv",
+  "source_sha256": "dfa017f6e5aeef52d49a7d9e98eb647c4a4b30c45b62d9cb1885e1d033d243da",
+  "docking_round": 1,
+  "receptors": {
+    "craf": "craf_model",
+    "vegfr2": "vegfr2_4asd"
+  },
+  "n_molecules_ranked": 3322,
+  "ranked_before_filtering": true,
+  "primary_k": 20,
+  "sensitivity_k": [
+    10,
+    50
+  ],
+  "tie_break_for_position": "InChIKey ตามตัวอักษร (เอกสารหน้า 3)",
+  "comparisons": {
+    "M1_vs_M2": {
+      "first_position_where_order_differs": 1,
+      "K10": {
+        "overlap_pct": 80.0,
+        "n_shared": 8,
+        "entered_in_M2": [
+          "402",
+          "946"
+        ],
+        "left_from_M1": [
+          "2886",
+          "476"
+        ],
+        "tie_group_straddles_K_in_M1": false,
+        "tie_group_straddles_K_in_M2": false
+      },
+      "K20": {
+        "overlap_pct": 60.0,
+        "n_shared": 12,
+        "entered_in_M2": [
+          "1208",
+          "1740",
+          "2078",
+          "22",
+          "3315",
+          "38",
+          "906",
+          "937"
+        ],
+        "left_from_M1": [
+          "1214",
+          "153",
+          "2106",
+          "3310",
+          "476",
+          "540",
+          "618",
+          "924"
+        ],
+        "tie_group_straddles_K_in_M1": false,
+        "tie_group_straddles_K_in_M2": false
+      },
+      "K50": {
+        "overlap_pct": 70.0,
+        "n_shared": 35,
+        "entered_in_M2": [
+          "1117",
+          "114",
+          "1143",
+          "1180",
+          "1198",
+          "20",
+          "2187",
+          "2273",
+          "3119",
+          "3127",
+          "37",
+          "39",
+          "86",
+          "899",
+          "921"
+        ],
+        "left_from_M1": [
+          "1424",
+          "1427",
+          "156",
+          "1726",
+          "1766",
+          "222",
+          "3155",
+          "3215",
+          "3310",
+          "476",
+          "540",
+          "618",
+          "637",
+          "683",
+          "727"
+        ],
+        "tie_group_straddles_K_in_M1": false,
+        "tie_group_straddles_K_in_M2": false
+      }
+    },
+    "M1_vs_M3": {
+      "first_position_where_order_differs": 913,
+      "K10": {
+        "overlap_pct": 100.0,
+        "n_shared": 10,
+        "entered_in_M3": [],
+        "left_from_M1": [],
+        "tie_group_straddles_K_in_M1": false,
+        "tie_group_straddles_K_in_M3": false
+      },
+      "K20": {
+        "overlap_pct": 100.0,
+        "n_shared": 20,
+        "entered_in_M3": [],
+        "left_from_M1": [],
+        "tie_group_straddles_K_in_M1": false,
+        "tie_group_straddles_K_in_M3": false
+      },
+      "K50": {
+        "overlap_pct": 100.0,
+        "n_shared": 50,
+        "entered_in_M3": [],
+        "left_from_M1": [],
+        "tie_group_straddles_K_in_M1": false,
+        "tie_group_straddles_K_in_M3": false
+      }
+    }
+  },
+  "top20_by_method": {
+    "M1": [
+      {
+        "position": 1,
+        "molecule_id": "308",
+        "inchikey": "UVFFXEPJHWOSGS-UHFFFAOYSA-N",
+        "C": 78.31,
+        "V": 34.41,
+        "D": 43.8941,
+        "passes": true
+      },
+      {
+        "position": 2,
+        "molecule_id": "1404",
+        "inchikey": "LZEZRMIGYGPWPN-UHFFFAOYSA-N",
+        "C": 99.23,
+        "V": 59.57,
+        "D": 39.6629,
+        "passes": true
+      },
+      {
+        "position": 3,
+        "molecule_id": "1279",
+        "inchikey": "CZCXGLZTPRXTKG-UHFFFAOYSA-N",
+        "C": 92.46,
+        "V": 54.48,
+        "D": 37.9862,
+        "passes": true
+      },
+      {
+        "position": 4,
+        "molecule_id": "23",
+        "inchikey": "VGYRPIMQZAMMMZ-UHFFFAOYSA-N",
+        "C": 93.85,
+        "V": 58.56,
+        "D": 35.2813,
+        "passes": true
+      },
+      {
+        "position": 5,
+        "molecule_id": "2142",
+        "inchikey": "KBFINDFXUGGDAK-UHFFFAOYSA-N",
+        "C": 94.46,
+        "V": 60.73,
+        "D": 33.7362,
+        "passes": true
+      },
+      {
+        "position": 6,
+        "molecule_id": "807",
+        "inchikey": "DGOBKYYSTIXJGK-UHFFFAOYSA-N",
+        "C": 98.77,
+        "V": 65.12,
+        "D": 33.6458,
+        "passes": true
+      },
+      {
+        "position": 7,
+        "molecule_id": "1016",
+        "inchikey": "XQHXMPPGEVLUNN-UHFFFAOYSA-N",
+        "C": 93.85,
+        "V": 60.65,
+        "D": 33.198,
+        "passes": true
+      },
+      {
+        "position": 8,
+        "molecule_id": "2083",
+        "inchikey": "VEXYJKQQPAZSNH-UHFFFAOYSA-N",
+        "C": 93.38,
+        "V": 62.19,
+        "D": 31.1933,
+        "passes": true
+      },
+      {
+        "position": 9,
+        "molecule_id": "2886",
+        "inchikey": "NJYWZKXSXQSUCL-UHFFFAOYSA-N",
+        "C": 70.38,
+        "V": 40.28,
+        "D": 30.1068,
+        "passes": true
+      },
+      {
+        "position": 10,
+        "molecule_id": "476",
+        "inchikey": "XBFOSVDNQILERA-UHFFFAOYSA-N",
+        "C": 39.38,
+        "V": 10.11,
+        "D": 29.2766,
+        "passes": false
+      },
+      {
+        "position": 11,
+        "molecule_id": "540",
+        "inchikey": "MYDJFGXTBRJZSC-UHFFFAOYSA-N",
+        "C": 42.15,
+        "V": 13.12,
+        "D": 29.0366,
+        "passes": false
+      },
+      {
+        "position": 12,
+        "molecule_id": "946",
+        "inchikey": "JQOYZIMFSMAMQR-UHFFFAOYSA-N",
+        "C": 92.54,
+        "V": 63.58,
+        "D": 28.9582,
+        "passes": true
+      },
+      {
+        "position": 13,
+        "molecule_id": "2106",
+        "inchikey": "GFMTXFQVMZWUAO-UHFFFAOYSA-N",
+        "C": 54.92,
+        "V": 26.08,
+        "D": 28.8428,
+        "passes": false
+      },
+      {
+        "position": 14,
+        "molecule_id": "2104",
+        "inchikey": "TZWZQUXBVLICOK-UHFFFAOYSA-N",
+        "C": 74.46,
+        "V": 46.14,
+        "D": 28.3196,
+        "passes": true
+      },
+      {
+        "position": 15,
+        "molecule_id": "402",
+        "inchikey": "WNBYFQUWYJMXIV-UHFFFAOYSA-N",
+        "C": 94.62,
+        "V": 66.36,
+        "D": 28.2574,
+        "passes": true
+      },
+      {
+        "position": 16,
+        "molecule_id": "1214",
+        "inchikey": "DHVXLFQIWVQTGJ-UHFFFAOYSA-N",
+        "C": 59.77,
+        "V": 32.79,
+        "D": 26.976,
+        "passes": false
+      },
+      {
+        "position": 17,
+        "molecule_id": "618",
+        "inchikey": "PHWFGYWLINOBIW-UHFFFAOYSA-N",
+        "C": 39.23,
+        "V": 12.65,
+        "D": 26.5764,
+        "passes": false
+      },
+      {
+        "position": 18,
+        "molecule_id": "3310",
+        "inchikey": "ARMGAHNPKSACDQ-UHFFFAOYSA-N",
+        "C": 50.0,
+        "V": 24.23,
+        "D": 25.7716,
+        "passes": false
+      },
+      {
+        "position": 19,
+        "molecule_id": "924",
+        "inchikey": "BLKFNKOZRFQFTE-UHFFFAOYSA-N",
+        "C": 59.08,
+        "V": 34.1,
+        "D": 24.972,
+        "passes": false
+      },
+      {
+        "position": 20,
+        "molecule_id": "153",
+        "inchikey": "XSGJFVZRGWYPBN-UHFFFAOYSA-N",
+        "C": 72.15,
+        "V": 47.69,
+        "D": 24.4687,
+        "passes": true
+      }
+    ],
+    "M2": [
+      {
+        "position": 1,
+        "molecule_id": "1404",
+        "inchikey": "LZEZRMIGYGPWPN-UHFFFAOYSA-N",
+        "C": 99.23,
+        "V": 59.57,
+        "D": 39.6629,
+        "passes": true
+      },
+      {
+        "position": 2,
+        "molecule_id": "1279",
+        "inchikey": "CZCXGLZTPRXTKG-UHFFFAOYSA-N",
+        "C": 92.46,
+        "V": 54.48,
+        "D": 37.9862,
+        "passes": true
+      },
+      {
+        "position": 3,
+        "molecule_id": "308",
+        "inchikey": "UVFFXEPJHWOSGS-UHFFFAOYSA-N",
+        "C": 78.31,
+        "V": 34.41,
+        "D": 43.8941,
+        "passes": true
+      },
+      {
+        "position": 4,
+        "molecule_id": "807",
+        "inchikey": "DGOBKYYSTIXJGK-UHFFFAOYSA-N",
+        "C": 98.77,
+        "V": 65.12,
+        "D": 33.6458,
+        "passes": true
+      },
+      {
+        "position": 5,
+        "molecule_id": "23",
+        "inchikey": "VGYRPIMQZAMMMZ-UHFFFAOYSA-N",
+        "C": 93.85,
+        "V": 58.56,
+        "D": 35.2813,
+        "passes": true
+      },
+      {
+        "position": 6,
+        "molecule_id": "2142",
+        "inchikey": "KBFINDFXUGGDAK-UHFFFAOYSA-N",
+        "C": 94.46,
+        "V": 60.73,
+        "D": 33.7362,
+        "passes": true
+      },
+      {
+        "position": 7,
+        "molecule_id": "1016",
+        "inchikey": "XQHXMPPGEVLUNN-UHFFFAOYSA-N",
+        "C": 93.85,
+        "V": 60.65,
+        "D": 33.198,
+        "passes": true
+      },
+      {
+        "position": 8,
+        "molecule_id": "2083",
+        "inchikey": "VEXYJKQQPAZSNH-UHFFFAOYSA-N",
+        "C": 93.38,
+        "V": 62.19,
+        "D": 31.1933,
+        "passes": true
+      },
+      {
+        "position": 9,
+        "molecule_id": "402",
+        "inchikey": "WNBYFQUWYJMXIV-UHFFFAOYSA-N",
+        "C": 94.62,
+        "V": 66.36,
+        "D": 28.2574,
+        "passes": true
+      },
+      {
+        "position": 10,
+        "molecule_id": "946",
+        "inchikey": "JQOYZIMFSMAMQR-UHFFFAOYSA-N",
+        "C": 92.54,
+        "V": 63.58,
+        "D": 28.9582,
+        "passes": true
+      },
+      {
+        "position": 11,
+        "molecule_id": "38",
+        "inchikey": "WHMQQAJYZOYGSM-UHFFFAOYSA-N",
+        "C": 99.08,
+        "V": 76.93,
+        "D": 22.1479,
+        "passes": true
+      },
+      {
+        "position": 12,
+        "molecule_id": "22",
+        "inchikey": "GBBRFZZOVYIFMM-UHFFFAOYSA-N",
+        "C": 99.08,
+        "V": 77.31,
+        "D": 21.7621,
+        "passes": true
+      },
+      {
+        "position": 13,
+        "molecule_id": "1208",
+        "inchikey": "ZZFRUBJVSRQYCV-UHFFFAOYSA-N",
+        "C": 92.92,
+        "V": 71.91,
+        "D": 21.0095,
+        "passes": true
+      },
+      {
+        "position": 14,
+        "molecule_id": "906",
+        "inchikey": "ZHFZEEINBXINHF-UHFFFAOYSA-N",
+        "C": 92.62,
+        "V": 71.91,
+        "D": 20.7018,
+        "passes": true
+      },
+      {
+        "position": 15,
+        "molecule_id": "3315",
+        "inchikey": "LAFPUMSDWCQBQO-UHFFFAOYSA-N",
+        "C": 97.38,
+        "V": 79.17,
+        "D": 18.2179,
+        "passes": true
+      },
+      {
+        "position": 16,
+        "molecule_id": "2104",
+        "inchikey": "TZWZQUXBVLICOK-UHFFFAOYSA-N",
+        "C": 74.46,
+        "V": 46.14,
+        "D": 28.3196,
+        "passes": true
+      },
+      {
+        "position": 17,
+        "molecule_id": "2886",
+        "inchikey": "NJYWZKXSXQSUCL-UHFFFAOYSA-N",
+        "C": 70.38,
+        "V": 40.28,
+        "D": 30.1068,
+        "passes": true
+      },
+      {
+        "position": 18,
+        "molecule_id": "1740",
+        "inchikey": "RBPQDXWUMUTRBP-UHFFFAOYSA-N",
+        "C": 84.0,
+        "V": 62.04,
+        "D": 21.963,
+        "passes": true
+      },
+      {
+        "position": 19,
+        "molecule_id": "937",
+        "inchikey": "HORQYDPOANYQNJ-UHFFFAOYSA-N",
+        "C": 79.69,
+        "V": 56.4,
+        "D": 23.288,
+        "passes": true
+      },
+      {
+        "position": 20,
+        "molecule_id": "2078",
+        "inchikey": "IMONRCXOLUVRJD-UHFFFAOYSA-N",
+        "C": 87.38,
+        "V": 68.06,
+        "D": 19.3291,
+        "passes": true
+      }
+    ],
+    "M3": [
+      {
+        "position": 1,
+        "molecule_id": "308",
+        "inchikey": "UVFFXEPJHWOSGS-UHFFFAOYSA-N",
+        "C": 78.31,
+        "V": 34.41,
+        "D": 43.8941,
+        "passes": true
+      },
+      {
+        "position": 2,
+        "molecule_id": "1404",
+        "inchikey": "LZEZRMIGYGPWPN-UHFFFAOYSA-N",
+        "C": 99.23,
+        "V": 59.57,
+        "D": 39.6629,
+        "passes": true
+      },
+      {
+        "position": 3,
+        "molecule_id": "1279",
+        "inchikey": "CZCXGLZTPRXTKG-UHFFFAOYSA-N",
+        "C": 92.46,
+        "V": 54.48,
+        "D": 37.9862,
+        "passes": true
+      },
+      {
+        "position": 4,
+        "molecule_id": "23",
+        "inchikey": "VGYRPIMQZAMMMZ-UHFFFAOYSA-N",
+        "C": 93.85,
+        "V": 58.56,
+        "D": 35.2813,
+        "passes": true
+      },
+      {
+        "position": 5,
+        "molecule_id": "2142",
+        "inchikey": "KBFINDFXUGGDAK-UHFFFAOYSA-N",
+        "C": 94.46,
+        "V": 60.73,
+        "D": 33.7362,
+        "passes": true
+      },
+      {
+        "position": 6,
+        "molecule_id": "807",
+        "inchikey": "DGOBKYYSTIXJGK-UHFFFAOYSA-N",
+        "C": 98.77,
+        "V": 65.12,
+        "D": 33.6458,
+        "passes": true
+      },
+      {
+        "position": 7,
+        "molecule_id": "1016",
+        "inchikey": "XQHXMPPGEVLUNN-UHFFFAOYSA-N",
+        "C": 93.85,
+        "V": 60.65,
+        "D": 33.198,
+        "passes": true
+      },
+      {
+        "position": 8,
+        "molecule_id": "2083",
+        "inchikey": "VEXYJKQQPAZSNH-UHFFFAOYSA-N",
+        "C": 93.38,
+        "V": 62.19,
+        "D": 31.1933,
+        "passes": true
+      },
+      {
+        "position": 9,
+        "molecule_id": "2886",
+        "inchikey": "NJYWZKXSXQSUCL-UHFFFAOYSA-N",
+        "C": 70.38,
+        "V": 40.28,
+        "D": 30.1068,
+        "passes": true
+      },
+      {
+        "position": 10,
+        "molecule_id": "476",
+        "inchikey": "XBFOSVDNQILERA-UHFFFAOYSA-N",
+        "C": 39.38,
+        "V": 10.11,
+        "D": 29.2766,
+        "passes": false
+      },
+      {
+        "position": 11,
+        "molecule_id": "540",
+        "inchikey": "MYDJFGXTBRJZSC-UHFFFAOYSA-N",
+        "C": 42.15,
+        "V": 13.12,
+        "D": 29.0366,
+        "passes": false
+      },
+      {
+        "position": 12,
+        "molecule_id": "946",
+        "inchikey": "JQOYZIMFSMAMQR-UHFFFAOYSA-N",
+        "C": 92.54,
+        "V": 63.58,
+        "D": 28.9582,
+        "passes": true
+      },
+      {
+        "position": 13,
+        "molecule_id": "2106",
+        "inchikey": "GFMTXFQVMZWUAO-UHFFFAOYSA-N",
+        "C": 54.92,
+        "V": 26.08,
+        "D": 28.8428,
+        "passes": false
+      },
+      {
+        "position": 14,
+        "molecule_id": "2104",
+        "inchikey": "TZWZQUXBVLICOK-UHFFFAOYSA-N",
+        "C": 74.46,
+        "V": 46.14,
+        "D": 28.3196,
+        "passes": true
+      },
+      {
+        "position": 15,
+        "molecule_id": "402",
+        "inchikey": "WNBYFQUWYJMXIV-UHFFFAOYSA-N",
+        "C": 94.62,
+        "V": 66.36,
+        "D": 28.2574,
+        "passes": true
+      },
+      {
+        "position": 16,
+        "molecule_id": "1214",
+        "inchikey": "DHVXLFQIWVQTGJ-UHFFFAOYSA-N",
+        "C": 59.77,
+        "V": 32.79,
+        "D": 26.976,
+        "passes": false
+      },
+      {
+        "position": 17,
+        "molecule_id": "618",
+        "inchikey": "PHWFGYWLINOBIW-UHFFFAOYSA-N",
+        "C": 39.23,
+        "V": 12.65,
+        "D": 26.5764,
+        "passes": false
+      },
+      {
+        "position": 18,
+        "molecule_id": "3310",
+        "inchikey": "ARMGAHNPKSACDQ-UHFFFAOYSA-N",
+        "C": 50.0,
+        "V": 24.23,
+        "D": 25.7716,
+        "passes": false
+      },
+      {
+        "position": 19,
+        "molecule_id": "924",
+        "inchikey": "BLKFNKOZRFQFTE-UHFFFAOYSA-N",
+        "C": 59.08,
+        "V": 34.1,
+        "D": 24.972,
+        "passes": false
+      },
+      {
+        "position": 20,
+        "molecule_id": "153",
+        "inchikey": "XSGJFVZRGWYPBN-UHFFFAOYSA-N",
+        "C": 72.15,
+        "V": 47.69,
+        "D": 24.4687,
+        "passes": true
+      }
+    ]
+  },
+  "interpretation": {
+    "M3": "M3 ไม่สลับคู่ใดเลย (RIR = 0% จากข้อ 3.1-3.2) และคู่ที่ M3 แยกได้ ทั้ง 9 คู่อยู่ที่อันดับ 500 ลงไป รายชื่อและลำดับ 50 อันดับแรก จึงเหมือน M1 ทุกตำแหน่ง Overlap = 100% เป็นผลที่คาดไว้ล่วงหน้า ไม่ใช่หลักฐานว่า M3 ไม่มีผล — ตัวชี้วัดที่ตอบคำถามของ M3 คือ Tie Resolution Rate และ Rank Inversion Rate ในตาราง 1",
+    "M2": "M2 เปลี่ยนน้ำหนักของทุกคู่ ไม่ใช่เฉพาะคู่ที่เสมอ จึงสลับรายชื่อ ได้จริง ค่า Overlap ที่ต่ำกว่า 100% สะท้อนว่า M2 เป็นการเปลี่ยน เกณฑ์คัดเลือก ไม่ใช่การเปลี่ยนกฎตัดเสมอ",
+    "no_tie_group_straddles_k": "ถ้าไม่มีกลุ่มเสมอคร่อมตำแหน่ง K สมาชิกของ รายชื่อจะไม่เปลี่ยนแม้ลำดับภายในจะต่าง ค่า Overlap จึงตีความได้ตรงไปตรงมา"
+  }
+}

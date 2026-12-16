@@ -1,0 +1,643 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<<
+/Producer (pypdf)
+/Title (Sorafenib screening\072 data\054 ranking and validation)
+>>
+endobj
+2 0 obj
+<<
+/Type /Pages
+/Count 1
+/Kids [ 4 0 R ]
+>>
+endobj
+3 0 obj
+<<
+/Type /Catalog
+/Pages 2 0 R
+>>
+endobj
+4 0 obj
+<<
+/Contents 5 0 R
+/MediaBox [ 0 0 1080 735 ]
+/Resources <<
+/Font 6 0 R
+/ProcSet [ /PDF /Text /ImageB /ImageC /ImageI ]
+>>
+/Rotate 0
+/Trans <<
+>>
+/Type /Page
+/Parent 2 0 R
+>>
+endobj
+5 0 obj
+<<
+/Length 7167
+>>
+stream
+1 0 0 1 0 0 cm
+BT
+/F1 12 Tf
+14.4 TL
+ET
+0.968627 0.976471 0.972549 rg
+n
+0 0 1080 735 re
+f*
+0.129412 0.203922 0.286275 rg
+BT
+/F2 31 Tf
+37.2 TL
+ET
+BT
+1 0 0 1 34 681 Tm
+(How a sorafenib analogue reaches the shortlist) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 17 Tf
+20.4 TL
+ET
+BT
+1 0 0 1 35 652 Tm
+(Two kinase targets\054 one reference scale per target\054 and two distinct tests of the ranking\056) Tj
+T*
+ET
+0.886275 0.945098 0.937255 rg
+0.886275 0.945098 0.937255 RG
+n
+46 514 m
+326 514 l
+332.6336 514 338 519.3664 338 526 c
+338 609 l
+338 615.6336 332.6336 621 326 621 c
+46 621 l
+39.3664 621 34 615.6336 34 609 c
+34 526 l
+34 519.3664 39.3664 514 46 514 c
+h
+B*
+0.129412 0.203922 0.286275 rg
+BT
+/F2 19 Tf
+22.8 TL
+ET
+BT
+1 0 0 1 51 592 Tm
+(Candidate library) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 51 563 Tm
+(3\054322 CReM analogues \053 sorafenib) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 51 538 Tm
+(3\054323 structures scored on both targets) Tj
+T*
+ET
+0.886275 0.945098 0.937255 rg
+0.886275 0.945098 0.937255 RG
+n
+46 391 m
+326 391 l
+332.6336 391 338 396.3664 338 403 c
+338 485 l
+338 491.6336 332.6336 497 326 497 c
+46 497 l
+39.3664 497 34 491.6336 34 485 c
+34 403 l
+34 396.3664 39.3664 391 46 391 c
+h
+B*
+0.129412 0.203922 0.286275 rg
+BT
+/F2 18 Tf
+21.6 TL
+ET
+BT
+1 0 0 1 51 467 Tm
+(ChEMBL reference compounds) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 51 440 Tm
+(650 C\055RAF and 648 VEGFR2 scores) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 51 416 Tm
+(Each target has its own distribution\056) Tj
+T*
+ET
+1 1 1 rg
+0.639216 0.780392 0.764706 RG
+n
+392 391 m
+679 391 l
+685.6336 391 691 396.3664 691 403 c
+691 609 l
+691 615.6336 685.6336 621 679 621 c
+392 621 l
+385.3664 621 380 615.6336 380 609 c
+380 403 l
+380 396.3664 385.3664 391 392 391 c
+h
+B*
+0.129412 0.203922 0.286275 rg
+BT
+/F2 21 Tf
+25.2 TL
+ET
+BT
+1 0 0 1 399 585 Tm
+(Dock and calibrate) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 399 549 Tm
+(Vina score for each ligand and target) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 399 522 Tm
+(Convert scores to target\055specific) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 399 500 Tm
+(percentiles using the reference data\056) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 399 461 Tm
+(Higher percentile \075 stronger predicted) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 399 439 Tm
+(binding within that reference set\056) Tj
+T*
+ET
+0.066667 0.309804 0.317647 rg
+0.066667 0.309804 0.317647 RG
+n
+747 391 m
+1033 391 l
+1039.634 391 1045 396.3664 1045 403 c
+1045 609 l
+1045 615.6336 1039.634 621 1033 621 c
+747 621 l
+740.3664 621 735 615.6336 735 609 c
+735 403 l
+735 396.3664 740.3664 391 747 391 c
+h
+B*
+1 1 1 rg
+BT
+/F2 21 Tf
+25.2 TL
+ET
+BT
+1 0 0 1 753 585 Tm
+(Filter and rank) Tj
+T*
+ET
+1 1 1 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 753 550 Tm
+(Retain C\055RAF percentile at or above) Tj
+T*
+ET
+1 1 1 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 753 527 Tm
+(sorafenib and VEGFR2 below it\056) Tj
+T*
+ET
+1 1 1 rg
+BT
+/F2 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 753 490 Tm
+(RSPI \075 C\055RAF \045ile \055 VEGFR2 \045ile) Tj
+T*
+ET
+1 1 1 rg
+BT
+/F2 18 Tf
+21.6 TL
+ET
+BT
+1 0 0 1 753 451 Tm
+(177 \057 3\054323 passed the filter) Tj
+T*
+ET
+1 1 1 rg
+BT
+/F2 18 Tf
+21.6 TL
+ET
+BT
+1 0 0 1 753 423 Tm
+(4 on the first Pareto front) Tj
+T*
+ET
+0.262745 0.458824 0.490196 RG
+2 w
+n
+339 568 m
+378 568 l
+S
+n
+372 572 m
+378 568 l
+S
+n
+372 564 m
+378 568 l
+S
+0.262745 0.458824 0.490196 RG
+2 w
+n
+339 442 m
+378 442 l
+S
+n
+372 446 m
+378 442 l
+S
+n
+372 438 m
+378 442 l
+S
+0.262745 0.458824 0.490196 RG
+2 w
+n
+693 511 m
+733 511 l
+S
+n
+727 515 m
+733 511 l
+S
+n
+727 507 m
+733 511 l
+S
+0.129412 0.203922 0.286275 rg
+BT
+/F2 22 Tf
+26.4 TL
+ET
+BT
+1 0 0 1 35 339 Tm
+(What does the ranking recover\077) Tj
+T*
+ET
+1 1 1 rg
+0.792157 0.843137 0.847059 RG
+n
+46 40 m
+523 40 l
+529.6336 40 535 45.3664 535 52 c
+535 308 l
+535 314.6336 529.6336 320 523 320 c
+46 320 l
+39.3664 320 34 314.6336 34 308 c
+34 52 l
+34 45.3664 39.3664 40 46 40 c
+h
+B*
+0.129412 0.203922 0.286275 rg
+BT
+/F2 20 Tf
+24 TL
+ET
+BT
+1 0 0 1 51 287 Tm
+(Biochemical evidence) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F2 16 Tf
+19.2 TL
+ET
+BT
+1 0 0 1 51 256 Tm
+(Historical strict IC50 set) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 51 230 Tm
+(43 compounds\073 Spearman 0\056196 \05095\045 CI \0550\056101 to 0\056463\051\056) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 51 205 Tm
+(6 of 43 also appeared in percentile calibration\056) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F2 16 Tf
+19.2 TL
+ET
+BT
+1 0 0 1 51 166 Tm
+(Same\055publication IC50 panel) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 51 139 Tm
+(104 IDs yield 103 structures\054 including 62 newly added\056) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 51 114 Tm
+(61 give a definite direction of kinase preference\056) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 51 89 Tm
+(1\054344 \057 5\054253 pairs have disjoint selectivity intervals\056) Tj
+T*
+ET
+0.290196 0.403922 0.423529 rg
+BT
+/F1 13 Tf
+15.6 TL
+ET
+BT
+1 0 0 1 51 61 Tm
+(41 dual\055scored structures yielded 717 comparable scored pairs\056) Tj
+T*
+ET
+1 1 1 rg
+0.792157 0.843137 0.847059 RG
+n
+564 40 m
+1033 40 l
+1039.634 40 1045 45.3664 1045 52 c
+1045 308 l
+1045 314.6336 1039.634 320 1033 320 c
+564 320 l
+557.3664 320 552 314.6336 552 308 c
+552 52 l
+552 45.3664 557.3664 40 564 40 c
+h
+B*
+0.129412 0.203922 0.286275 rg
+BT
+/F2 20 Tf
+24 TL
+ET
+BT
+1 0 0 1 570 287 Tm
+(Computational evidence) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F2 16 Tf
+19.2 TL
+ET
+BT
+1 0 0 1 570 256 Tm
+(Retrospective C\055RAF screening) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 570 230 Tm
+(Full docking reference\072 4\054012 scored molecules\056) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 570 205 Tm
+(Each strategy starts with 500 and opens 1\054000 scores total\056) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F2 16 Tf
+19.2 TL
+ET
+BT
+1 0 0 1 570 166 Tm
+(Mean recall of the full\055docking top 20) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 570 139 Tm
+(Prediction \053 diversity) Tj
+T*
+ET
+0.066667 0.309804 0.317647 rg
+BT
+/F2 17 Tf
+20.4 TL
+ET
+BT
+1 0 0 1 898 139 Tm
+(68\0565\045) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 570 114 Tm
+(Random selection) Tj
+T*
+ET
+0.066667 0.309804 0.317647 rg
+BT
+/F2 17 Tf
+20.4 TL
+ET
+BT
+1 0 0 1 898 114 Tm
+(19\0565\045) Tj
+T*
+ET
+0.129412 0.203922 0.286275 rg
+BT
+/F1 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 570 89 Tm
+(Difference\072 49 percentage points \050bootstrap 95\045 CI 43\05555\051\056) Tj
+T*
+ET
+0.290196 0.403922 0.423529 rg
+BT
+/F1 13 Tf
+15.6 TL
+ET
+BT
+1 0 0 1 570 61 Tm
+(10 seeds\073 the budget counts scores revealed on one target\056) Tj
+T*
+ET
+0.290196 0.403922 0.423529 rg
+BT
+/F1 12 Tf
+14.4 TL
+ET
+BT
+1 0 0 1 35 15 Tm
+(Project outputs\072 ranking\137summary\056json\054 evaluation\056json\054 h1\137interval\137panel\056csv and al\137multiseed\056json\056) Tj
+T*
+ET
+
+endstream
+endobj
+6 0 obj
+<<
+/F1 7 0 R
+/F2 8 0 R
+>>
+endobj
+7 0 obj
+<<
+/BaseFont /Helvetica
+/Encoding /WinAnsiEncoding
+/Name /F1
+/Subtype /Type1
+/Type /Font
+>>
+endobj
+8 0 obj
+<<
+/BaseFont /Helvetica-Bold
+/Encoding /WinAnsiEncoding
+/Name /F2
+/Subtype /Type1
+/Type /Font
+>>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000015 00000 n 
+0000000119 00000 n 
+0000000178 00000 n 
+0000000227 00000 n 
+0000000417 00000 n 
+0000007636 00000 n 
+0000007677 00000 n 
+0000007784 00000 n 
+trailer
+<<
+/Size 9
+/Root 3 0 R
+/Info 1 0 R
+>>
+startxref
+7896
+%%EOF

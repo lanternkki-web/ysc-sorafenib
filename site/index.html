@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore the Sorafenib project's computational screening benchmarks and measured-activity validation.">
+  <title>Sorafenib / Screening results</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="results-data.js"></script>
+  <script defer src="dashboard.js"></script>
+</head>
+<body>
+  <header class="top"><a href="#" class="brand">Sorafenib <span>/ YSC</span></a><span class="status">Local research dashboard</span></header>
+  <main>
+    <section class="intro">
+      <p class="eyebrow">Computational screening</p>
+      <h1>How many molecules<br>do we need to dock?</h1>
+      <p>Explore how prediction, molecular diversity, and a second protein structure change the shortlist.</p>
+      <div id="headline-stats" class="metrics"></div>
+    </section>
+    <nav aria-label="Explore results" id="views">
+      <button type="button" data-view="budget" aria-pressed="true">Docking budget</button>
+      <button type="button" data-view="structures" aria-pressed="false">Second structure</button>
+      <button type="button" data-view="models" aria-pressed="false">Model benchmarks</button>
+      <button type="button" data-view="ranking" aria-pressed="false">Candidate ranking</button>
+      <button type="button" data-view="validation" aria-pressed="false">Measured activity</button>
+      <button type="button" data-view="system" aria-pressed="false">Pipeline diagnostics</button>
+    </nav>
+    <section id="view" aria-label="Selected results"></section>
+    <footer>YSC Sorafenib project <span>·</span> <a href="https://github.com/lanternkki-web/ysc-sorafenib">Project repository</a> <span>·</span> <button id="export-data" type="button">Export dashboard data</button></footer>
+  </main>
+</body>
+</html>

@@ -170,7 +170,13 @@ def sorafenib_inchikey(config: Mapping[str, Any]) -> str:
 # การจัดอันดับ
 # ===========================================================================
 
-def build_ranking(db, config: Mapping[str, Any]) -> tuple[list[dict], RankingReport]:
+def reference_affinities(data, held_out_keys=()):
+    """Collect the calibration distribution, excluding held-out structures."""
+    return [row["affinity"] for row in data.values()
+            if row["source"] == "reference" and row["inchikey"] not in held_out_keys]
+
+
+def build_ranking(db, config: Mapping[str, Any], *, held_out_keys=()) -> tuple[list[dict], RankingReport]:
     """
     จัดอันดับผู้สมัครทั้งหมด คืน (แถวที่เรียงแล้ว, รายงาน)
 
@@ -186,8 +192,8 @@ def build_ranking(db, config: Mapping[str, Any]) -> tuple[list[dict], RankingRep
     craf = load_affinities(db, craf_name)
     vegfr2 = load_affinities(db, vegfr2_name)
 
-    ref_craf = [v["affinity"] for v in craf.values() if v["source"] == "reference"]
-    ref_vegfr2 = [v["affinity"] for v in vegfr2.values() if v["source"] == "reference"]
+    ref_craf = reference_affinities(craf, held_out_keys)
+    ref_vegfr2 = reference_affinities(vegfr2, held_out_keys)
     report.n_reference_craf = len(ref_craf)
     report.n_reference_vegfr2 = len(ref_vegfr2)
 

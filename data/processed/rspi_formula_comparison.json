@@ -1,0 +1,58 @@
+{
+  "n": 43,
+  "bootstrap_draws": 10000,
+  "methods": {
+    "original_rspi": {
+      "spearman": 0.1901310077996428,
+      "spearman_ci95": [
+        -0.10125905815258333,
+        0.4471002831712406
+      ],
+      "paired_delta_vs_original": 0.0,
+      "paired_delta_ci95": [
+        0.0,
+        0.0
+      ],
+      "hits_in_top20_by_measured_selectivity": 12
+    },
+    "craf_only": {
+      "spearman": 0.022843981336849256,
+      "spearman_ci95": [
+        -0.2676156892206104,
+        0.29221157841522616
+      ],
+      "paired_delta_vs_original": -0.16728702646279353,
+      "paired_delta_ci95": [
+        -0.38927830969450233,
+        0.04928928473638152
+      ],
+      "hits_in_top20_by_measured_selectivity": 13
+    },
+    "equal_weight_product": {
+      "spearman": 0.06742930499010365,
+      "spearman_ci95": [
+        -0.283866869120193,
+        0.37324394639141395
+      ],
+      "paired_delta_vs_original": -0.12270170280953914,
+      "paired_delta_ci95": [
+        -0.3830398701785668,
+        0.10152576399995554
+      ],
+      "hits_in_top20_by_measured_selectivity": 9
+    },
+    "potency_weighted_rspi": {
+      "spearman": 0.07543323145029512,
+      "spearman_ci95": [
+        -0.2616620616140258,
+        0.3802740110655787
+      ],
+      "paired_delta_vs_original": -0.11469777634934766,
+      "paired_delta_ci95": [
+        -0.3250460213318498,
+        0.07772506445570121
+      ],
+      "hits_in_top20_by_measured_selectivity": 12
+    }
+  }
+}

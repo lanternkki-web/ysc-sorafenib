@@ -1,0 +1,73 @@
+{
+  "receptor": "craf_9o0v",
+  "receptor_pdbqt": "receptors\\craf_9o0v.pdbqt",
+  "reference_ligand": "refs\\craf_9o0v_ligand.sdf",
+  "n_heavy_atoms": 27,
+  "box_center": [
+    -28.26,
+    73.319,
+    -6.285
+  ],
+  "box_size": [
+    24,
+    23,
+    28
+  ],
+  "exhaustiveness": 8,
+  "seed": 42,
+  "mode": "regenerated_3d",
+  "threshold_A": 2.0,
+  "top_pose_rmsd": 1.7390060919269725,
+  "top_pose_affinity": -10.268,
+  "best_rmsd": 1.7390060919269725,
+  "best_rmsd_rank": 1,
+  "passed": true,
+  "all_poses": [
+    {
+      "rank": 1,
+      "affinity": -10.268,
+      "rmsd": 1.7390060919269725
+    },
+    {
+      "rank": 2,
+      "affinity": -9.78,
+      "rmsd": 5.037467668290791
+    },
+    {
+      "rank": 3,
+      "affinity": -9.56,
+      "rmsd": 2.1039470758134127
+    },
+    {
+      "rank": 4,
+      "affinity": -9.253,
+      "rmsd": 5.7606979035717805
+    },
+    {
+      "rank": 5,
+      "affinity": -9.246,
+      "rmsd": 5.730638724687759
+    },
+    {
+      "rank": 6,
+      "affinity": -9.219,
+      "rmsd": 6.275220838536471
+    },
+    {
+      "rank": 7,
+      "affinity": -8.925,
+      "rmsd": 3.366152544673009
+    },
+    {
+      "rank": 8,
+      "affinity": -8.917,
+      "rmsd": 7.381890067974495
+    },
+    {
+      "rank": 9,
+      "affinity": -8.79,
+      "rmsd": 6.930098131594655
+    }
+  ],
+  "timestamp_utc": "2026-12-16T01:58:42+00:00"
+}

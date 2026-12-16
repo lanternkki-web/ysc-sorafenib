@@ -1,0 +1,137 @@
+{
+  "sections": [
+    "3.4 ตรวจสอบกับข้อมูลฤทธิ์ยับยั้ง",
+    "3.5 วิเคราะห์ความไม่แน่นอน"
+  ],
+  "specification": "FixSORA_RSPI_Chapter3.pdf (16 ธ.ค. 2026) หน้า 5 และ 7",
+  "panel": {
+    "source": "data/processed/validation_set.csv",
+    "n_strict_used": 43,
+    "expected_from_previous_report": 43,
+    "matches_previous_report": true,
+    "delta_definition": "delta_pIC50 = pIC50(C-RAF) - pIC50(VEGFR2)",
+    "delta_definition_matches_document": true,
+    "note": "สารที่ข้อมูลขัดกันเองถูกตัดออกด้วยธง strict ตั้งแต่ขั้น validation_set ไม่ได้ตัดในสคริปต์นี้",
+    "held_out": "ส่งทุก inchikey ของชุดตรวจเป็น held_out_keys จึงไม่ถูกใช้เป็นสารอ้างอิงคำนวณเปอร์เซ็นไทล์ของตัวเอง"
+  },
+  "receptors": {
+    "craf": "craf_model",
+    "vegfr2": "vegfr2_4asd"
+  },
+  "docking_round": 1,
+  "limitation": "ชุด 43 ตัวนี้เป็นการวิเคราะห์เชิงสำรวจ ยังไม่ใช่ชุดยืนยันอิสระ ตามที่เอกสารหน้า 7 ระบุเอง และผูกกับตัวรับรอบที่ 1",
+  "bootstrap": {
+    "draws": 100000,
+    "seed": 42,
+    "paired": true,
+    "shared_indices_across_methods": true,
+    "config_key": "analysis.bootstrap_rounds_chapter3",
+    "bonferroni": {
+      "family_alpha": 0.05,
+      "n_comparisons": 2,
+      "per_pair_alpha": 0.025,
+      "per_pair_ci_pct": 97.5,
+      "percentiles": [
+        1.25,
+        98.75
+      ]
+    }
+  },
+  "identical_orderings_on_this_panel": {
+    "M1_equals_M3": true,
+    "M1_equals_M2": false
+  },
+  "table2_agreement_with_activity": {
+    "M1": {
+      "spearman_rho": 0.1901310077996428,
+      "spearman_rho_cross_check_pure_python": 0.1901310077996428,
+      "kendall_tau_b": 0.11966760839275596,
+      "kendall_p_value": 0.25833832830065484,
+      "bootstrap_ci95": [
+        -0.09868829105258577,
+        0.4461005565945344
+      ],
+      "bootstrap_median": 0.18986384266263237,
+      "n_rounds_undefined": 0,
+      "pct_rounds_undefined": 0.0,
+      "tie_structure_in_panel": {
+        "n_distinct_scores": 43,
+        "n_tie_groups": 0,
+        "n_molecules_tied": 0
+      }
+    },
+    "M2": {
+      "spearman_rho": 0.110242760678109,
+      "spearman_rho_cross_check_pure_python": 0.110242760678109,
+      "kendall_tau_b": 0.03988920279758532,
+      "kendall_p_value": 0.7063402471400311,
+      "bootstrap_ci95": [
+        -0.18401937046004843,
+        0.3697681747561181
+      ],
+      "bootstrap_median": 0.10966791947333397,
+      "n_rounds_undefined": 0,
+      "pct_rounds_undefined": 0.0,
+      "tie_structure_in_panel": {
+        "n_distinct_scores": 43,
+        "n_tie_groups": 0,
+        "n_molecules_tied": 0
+      }
+    },
+    "M3": {
+      "spearman_rho": 0.1901310077996428,
+      "spearman_rho_cross_check_pure_python": 0.1901310077996428,
+      "kendall_tau_b": 0.11966760839275596,
+      "kendall_p_value": 0.25833832830065484,
+      "bootstrap_ci95": [
+        -0.09868829105258577,
+        0.4461005565945344
+      ],
+      "bootstrap_median": 0.18986384266263237,
+      "n_rounds_undefined": 0,
+      "pct_rounds_undefined": 0.0,
+      "tie_structure_in_panel": {
+        "n_distinct_scores": 43,
+        "n_tie_groups": 0,
+        "n_molecules_tied": 0
+      }
+    }
+  },
+  "table3_paired_correlation_differences": {
+    "M3_minus_M1": {
+      "delta_rho_point": 0.0,
+      "ci_per_pair": [
+        0.0,
+        0.0
+      ],
+      "ci_level_pct": 97.5,
+      "percentiles_used": [
+        1.25,
+        98.75
+      ],
+      "n_rounds_undefined": 0,
+      "n_rounds_exactly_zero": 100000,
+      "verdict": "ผลต่างเป็นศูนย์พอดีทุกรอบ — สองวิธีจัดอันดับสารชุดนี้เหมือนกันทุกตัว รายงานข้อเท็จจริงนี้โดยตรงตามเอกสารหน้า 7"
+    },
+    "M3_minus_M2": {
+      "delta_rho_point": 0.07988824712153379,
+      "ci_per_pair": [
+        -0.04661378475359874,
+        0.2198952505547419
+      ],
+      "ci_level_pct": 97.5,
+      "percentiles_used": [
+        1.25,
+        98.75
+      ],
+      "n_rounds_undefined": 0,
+      "n_rounds_exactly_zero": 37,
+      "verdict": "ช่วงครอบคลุมศูนย์ — ยังสรุปทิศทางความแตกต่างไม่ได้"
+    }
+  },
+  "tie_groups_detail": {
+    "M1": [],
+    "M2": [],
+    "M3": []
+  }
+}

@@ -368,7 +368,7 @@ def read_validation_csv(path: str | Path) -> list[dict[str, Any]]:
 
 def load_scored_validation(
     db, config: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
-    craf_receptor: str, vegfr2_receptor: str,
+    craf_receptor: str, vegfr2_receptor: str, *, held_out_keys=(),
 ) -> list[dict[str, Any]]:
     """
     จับคู่สารชุดตรวจสมมติฐานกับคะแนน docking และแปลงเป็นเปอร์เซ็นไทล์
@@ -378,15 +378,13 @@ def load_scored_validation(
     แล้วการสรุปว่า "RSPI ทำนายฤทธิ์จริงได้" จะไม่ครอบคลุมถึงอนุพันธ์
     """
     from .rank import rspi, to_percentiles
-    from .rank_results import load_affinities
+    from .rank_results import load_affinities, reference_affinities
 
     craf = load_affinities(db, craf_receptor)
     vegfr2 = load_affinities(db, vegfr2_receptor)
 
-    ref_craf = [v["affinity"] for v in craf.values()
-                if v["source"] == "reference"]
-    ref_vegfr2 = [v["affinity"] for v in vegfr2.values()
-                  if v["source"] == "reference"]
+    ref_craf = reference_affinities(craf, held_out_keys)
+    ref_vegfr2 = reference_affinities(vegfr2, held_out_keys)
     if not ref_craf or not ref_vegfr2:
         raise SetupError(
             "ยังไม่มีคะแนนของสารอ้างอิง จึงแปลงเป็นเปอร์เซ็นไทล์ไม่ได้")
@@ -813,8 +811,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         craf_name = _receptor_for_target(config, "CRAF")
         vegfr2_name = _receptor_for_target(config, "VEGFR2")
+        held_out_keys = {r["inchikey"] for r in rows}
         scored = load_scored_validation(
-            db, config, rows, craf_name, vegfr2_name)
+            db, config, rows, craf_name, vegfr2_name, held_out_keys=held_out_keys)
         report.n_validation = len(scored)
         report.n_strict = sum(1 for r in scored if r["strict"])
 
@@ -824,7 +823,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         report.spearman_craf_only = craf_iv
         # เปอร์เซ็นไทล์ของซอราเฟนิบ จำเป็นสำหรับวิธีเราและ constraint_only
         from .rank_results import build_ranking
-        _rows, rank_rep = build_ranking(db, config)
+        _rows, rank_rep = build_ranking(db, config, held_out_keys=held_out_keys)
         report.recall = evaluate_recall(
             scored, config, strict_only,
             sora_craf=rank_rep.sorafenib_percentile_craf,
