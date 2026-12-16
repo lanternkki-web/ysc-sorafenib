@@ -20,6 +20,11 @@ dimorphite-dl>=1.3.2
 
 # --- ข้อ 5 : docking ---
 meeko==0.8.0
+#
+# 🔴 meeko 0.8.0 import gemmi แต่ไม่ได้ประกาศเป็น dependency ของตัวเอง
+#    ถ้าไม่ลง gemmi เทสต์ใน tests/test_dock.py จะล้ม 5 ข้อ ด้วย error
+#    ที่ไม่เอ่ยถึง meeko เลย จึงหาสาเหตุยาก (ยืนยันแล้วบนคอนเทนเนอร์เปล่า)
+gemmi>=0.6
 # AutoDock Vina 1.2.7 เป็นไฟล์ .exe แยกต่างหาก ไม่ใช่แพ็กเกจ Python
 # (Python bindings ของ Vina ไม่รองรับ Windows จึงเรียกผ่าน subprocess)
 

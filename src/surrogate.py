@@ -608,13 +608,14 @@ def resolve_receptor_id(db: Database, name: str | None) -> int:
     if name is None:
         if len(rows) == 1:
             return int(rows[0]["id"])
-        raise ValueError(
-            "มี receptor หลายตัว ต้องระบุ --receptor: {}".format(
+        raise SetupError(
+            "มี receptor หลายตัวในฐานข้อมูล ต้องระบุว่าจะใช้ตัวไหนด้วย --receptor\n"
+            "  ที่มีให้เลือก: {}".format(
                 ", ".join(r["name"] for r in rows)))
     for r in rows:
         if r["name"] == name:
             return int(r["id"])
-    raise ValueError("ไม่พบ receptor ชื่อ {!r} — ที่มีอยู่: {}".format(
+    raise SetupError("ไม่พบ receptor ชื่อ {!r} — ที่มีอยู่: {}".format(
         name, ", ".join(r["name"] for r in rows)))
 
 

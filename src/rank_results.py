@@ -176,7 +176,11 @@ def reference_affinities(data, held_out_keys=()):
             if row["source"] == "reference" and row["inchikey"] not in held_out_keys]
 
 
-def build_ranking(db, config: Mapping[str, Any], *, held_out_keys=()) -> tuple[list[dict], RankingReport]:
+def build_ranking(
+    db, config: Mapping[str, Any],
+    vegfr2_affinities: Mapping[int, Mapping[str, Any]] | None = None,
+    *, held_out_keys=(),
+) -> tuple[list[dict], RankingReport]:
     """
     จัดอันดับผู้สมัครทั้งหมด คืน (แถวที่เรียงแล้ว, รายงาน)
 
@@ -190,7 +194,14 @@ def build_ranking(db, config: Mapping[str, Any], *, held_out_keys=()) -> tuple[l
     report = RankingReport(receptor_craf=craf_name, receptor_vegfr2=vegfr2_name)
 
     craf = load_affinities(db, craf_name)
-    vegfr2 = load_affinities(db, vegfr2_name)
+    # vegfr2_affinities: ให้ผู้เรียกแทนคะแนน VEGFR2 ได้ (เช่นคะแนน ensemble =
+    # MIN ข้ามโครงสร้าง) โดยยังผ่านท่อจัดอันดับเดิมทุกขั้น ค่าเริ่มต้น None =
+    # พฤติกรรมเดิมเป๊ะ 🔴 ถ้าแทน ต้องแทนทุกกลุ่มพร้อมกัน (อ้างอิง/อนุพันธ์/
+    # ชุดตรวจ) ไม่งั้นสเกลเปอร์เซ็นไทล์กับการจัดอันดับจะอธิบายคนละอย่างกัน
+    if vegfr2_affinities is None:
+        vegfr2 = load_affinities(db, vegfr2_name)
+    else:
+        vegfr2 = dict(vegfr2_affinities)
 
     ref_craf = reference_affinities(craf, held_out_keys)
     ref_vegfr2 = reference_affinities(vegfr2, held_out_keys)

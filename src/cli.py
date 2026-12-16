@@ -81,6 +81,7 @@ STEPS: list[tuple[str, str, str]] = [
     ("figures",    "src.figures",   "ตอนที่ 12 — สร้างรูปสำหรับโปสเตอร์จากไฟล์ผลลัพธ์จริง"),
     ("dashboard",  "src.dashboard", "ตอนที่ 13 — หน้าเว็บสำรวจผล เปิดได้โดยไม่ต้องต่อเน็ต"),
     ("dude",       "src.dude",      "ตรวจสอบว่า docking แยกสารออกฤทธิ์จากสารหลอกได้จริงไหม"),
+    ("ensemble",   "src.ensemble",  "รวมคะแนน docking ข้ามโครงสร้าง (MIN / ECR) ฝั่ง VEGFR2 + วัดผลต่าง"),
     ("admet",      "src.admet",     "ข้อเสนอ 6.1 ข้อ 5 — SwissADME + ProTox เป็นธงเตือน"),
     ("indices",    "src.selectivity_indices", "เทียบ RSPI กับดัชนีความจำเพาะที่อ้างอิงวรรณกรรมได้"),
     ("conformal",  "src.conformal", "วัดความครอบคลุม split-conformal บนชุดที่กันไว้ (scaffold hold-out)"),
@@ -396,6 +397,10 @@ def dispatch(command: str, rest: Sequence[str]) -> int:
 
     if command == "dude":
         from .dude import main as m
+        return m(list(rest))
+
+    if command == "ensemble":
+        from .ensemble import main as m
         return m(list(rest))
 
     if command == "admet":
