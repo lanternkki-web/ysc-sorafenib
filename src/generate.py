@@ -1,32 +1,5 @@
 # -*- coding: utf-8 -*-
-"""
-generate.py — ตอนที่ 1: สร้างไลบรารีอนุพันธ์ซอราเฟนิบ หรือนำเข้าไลบรารีที่สร้างไว้แล้ว
-
-มีสองโหมด
----------------------------------------------------------------------------
-  crem   สร้างใหม่ด้วย CReM  (ต้องมีไฟล์ chembl33_sa2_f5.db บนเครื่อง)
-  import นำเข้าจาก library_filtered.csv ที่สร้างไว้แล้ว
-
-ทำไมต้องมีโหมด import
----------------------------------------------------------------------------
-ทีมสร้างไลบรารีไว้แล้ว 3,864 โมเลกุล (ผ่านกรองเหลือ 3,322) ด้วย
-legacy/generate_library.py และกำลังจะส่งข้อมูลให้ผู้เชี่ยวชาญ
-การสร้างใหม่แล้วได้ชุดที่ต่างออกไปจะทำให้ตัวเลขที่รายงานไว้ใช้ไม่ได้
-
-โหมด import จึงนำของเดิมเข้าฐานข้อมูลตรง ๆ พร้อม "ตรวจสอบซ้ำ" ว่าโมดูลใหม่
-ให้ผลตรงกับของเดิมจริง ส่วนโหมด crem มีไว้เพื่อพิสูจน์ว่าโค้ดใน repo
-สร้างไลบรารีนั้นขึ้นมาได้จริง ซึ่งเป็นสิ่งที่กรรมการจะตรวจ
-
-ใช้:
-    # ดูว่าแกนครอบคลุมอะตอมไหนบ้าง (ไม่สร้างจริง)
-    python -m src.generate --mode crem --dry-run
-
-    # สร้างใหม่ด้วย CReM
-    python -m src.generate --mode crem
-
-    # นำเข้าไลบรารีเดิม
-    python -m src.generate --mode import --csv ligands/library_filtered.csv
-"""
+"""สร้างคลังอนุพันธ์ซอราเฟนิบด้วย CReM หรือนำเข้าคลังจาก CSV"""
 
 from __future__ import annotations
 
@@ -39,11 +12,11 @@ import time
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 from rdkit import Chem, RDLogger
 
-from .db import Database, canonical_json, load_config
+from .db import Database, load_config
 from .filters import apply_filters, reference_fingerprint, scaffold_atom_indices
 from .funnel import Funnel, funnel_from_counts
 from .standardize import (

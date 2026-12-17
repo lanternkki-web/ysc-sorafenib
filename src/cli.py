@@ -1,33 +1,11 @@
 # -*- coding: utf-8 -*-
-"""
-cli.py — ประตูเดียวที่เรียกทุกขั้นตอนของ pipeline ได้
-
-ทำไมต้องมี CLI รวม
----------------------------------------------------------------------------
-แต่ละโมดูลมี CLI ของตัวเองอยู่แล้ว แต่การจำว่าขั้นตอนไหนอยู่โมดูลไหน
-เป็นภาระที่ไม่จำเป็น และทำให้คนที่มาอ่าน repo ทีหลัง (รวมถึงกรรมการ)
-ไม่เห็นภาพรวมว่า pipeline มีกี่ขั้นและเรียงกันอย่างไร
-
-ไฟล์นี้จึงเป็นสารบัญที่รันได้ พิมพ์ `python -m src.cli` เปล่า ๆ
-จะเห็นทุกขั้นตอนเรียงตามลำดับที่ต้องทำ
-
-ลำดับการใช้งานทั้งโครงงาน
----------------------------------------------------------------------------
-    python -m src.cli generate --mode import --csv ligands/library_filtered.csv
-    python -m src.cli select
-    python -m src.cli etl-chembl
-    python -m src.cli reference-set      # ชุดอ้างอิงสำหรับทำ percentile
-    python -m src.cli benchmark            # วัดว่าเครื่องนี้ควรรันกี่ process
-    python -m src.cli enqueue              # สร้างคิวงาน docking
-    python -m src.cli dock --shard 0 --of 2
-    python -m src.cli status               # ดูความคืบหน้า
-    python -m src.cli complexity           # วัดเวลา Pareto สองเวอร์ชัน
-"""
+"""จุดเรียกใช้คำสั่งของโครงงานและเครื่องมือตรวจสภาพแวดล้อม"""
 
 from __future__ import annotations
 
 import argparse
 import sys
+from importlib import import_module
 from typing import Sequence
 
 # ลำดับขั้นตอนของ pipeline พร้อมคำอธิบายสั้น ๆ
@@ -90,6 +68,9 @@ STEPS: list[tuple[str, str, str]] = [
 ]
 
 
+COMMAND_MODULES = {name: module for name, module, _ in STEPS}
+
+
 # แพ็กเกจที่ต้องมีเวอร์ชันตรงกันทั้งสองเครื่อง
 # 🔴 ถ้าเวอร์ชันต่างกัน ผลการคำนวณอาจต่างกันโดยไม่มีใครรู้
 # RDKit คนละเวอร์ชันให้ canonical SMILES ต่างกันได้
@@ -121,14 +102,7 @@ REQUIRED_PACKAGES = [
 
 
 def normalize_version(v: str) -> tuple:
-    """
-    แปลงเลขเวอร์ชันให้เทียบกันได้ตรงความหมาย ไม่ใช่เทียบตัวอักษร
-
-    pip ตัดศูนย์นำหน้าออก "2026.09.1" จึงกลายเป็น "2026.9.1"
-    ซึ่งเป็นเวอร์ชันเดียวกัน แต่ถ้าเทียบเป็นสตริงจะบอกว่าไม่ตรง
-    ทำให้ขึ้นคำเตือนผิด ๆ แล้วผู้ใช้จะเริ่มไม่เชื่อคำเตือนของเรา
-    ซึ่งอันตรายกว่าไม่มีคำเตือนเลย
-    """
+    """เทียบเวอร์ชันโดยให้ 2026.09.1 และ 2026.9.1 มีค่าเท่ากัน."""
     parts = []
     for chunk in str(v).replace("-", ".").split("."):
         parts.append(int(chunk) if chunk.isdigit() else chunk)
@@ -136,17 +110,10 @@ def normalize_version(v: str) -> tuple:
 
 
 def run_doctor(argv: Sequence[str]) -> int:
-    """
-    ตรวจว่าเครื่องนี้พร้อมทำงานไหม และเวอร์ชันตรงกับที่โครงงานกำหนดหรือเปล่า
-
-    รันก่อนเริ่มงานบนเครื่องใหม่เสมอ เพราะถ้าเวอร์ชันต่างกันระหว่างสองเครื่อง
-    ผลที่ได้จะเทียบกันไม่ได้ และจะรู้ตัวก็ต่อเมื่อ dock ไปหลายพันงานแล้ว
-    """
-    import importlib
+    """ตรวจแพ็กเกจ เวอร์ชัน และการตั้งค่าของเครื่องปัจจุบัน."""
     import importlib.metadata as md
     import os
     import platform
-    import sys as _sys
     from pathlib import Path
 
     env_name = os.environ.get("CONDA_DEFAULT_ENV") or "(ไม่ได้ใช้ conda)"
@@ -157,7 +124,7 @@ def run_doctor(argv: Sequence[str]) -> int:
     print("ระบบปฏิบัติการ : {} {}".format(platform.system(), platform.release()))
     print("Python         : {}".format(platform.python_version()))
     print("conda env      : {}".format(env_name))
-    print("ที่อยู่ Python  : {}".format(_sys.executable))
+    print("ที่อยู่ Python  : {}".format(sys.executable))
     print()
 
     problems: list[str] = []
@@ -284,207 +251,23 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def dispatch(command: str, rest: Sequence[str]) -> int:
-    """
-    ส่งต่อคำสั่งไปยังโมดูลที่รับผิดชอบ
-
-    ขั้นตอน enqueue / dock / status เป็น subcommand ของ src.worker อยู่แล้ว
-    จึงแปลงชื่อให้ตรงกันก่อนส่งต่อ ส่วนขั้นตอนอื่นส่งอาร์กิวเมนต์ไปตรง ๆ
-    """
-    if command == "split-work":
-        from .split_work import main as m
-        return m(list(rest))
-
-    if command == "prune-queue":
-        from .prune_queue import main as m
-        return m(list(rest))
-
-    if command in {"enqueue", "status"}:
-        from .worker import main as worker_main
-        return worker_main([command, *rest])
-
-    if command == "dock":
-        # "dock" ของ CLI รวม = "run" ของ src.worker
-        from .worker import main as worker_main
-        return worker_main(["run", *rest])
-
-    if command == "generate":
-        from .generate import main as m
-        return m(list(rest))
-
-    if command == "select":
-        from .select import main as m
-        return m(list(rest))
-
-    if command == "etl-chembl":
-        from .etl_chembl import main as m
-        return m(list(rest))
-
-    if command == "reference-set":
-        from .reference_set import main as m
-        return m(list(rest))
-
-    if command == "load-reference":
-        from .reference_db import main as m
-        return m(list(rest))
-
-    if command == "benchmark":
-        from .benchmark import main as m
-        return m(list(rest))
-
-    if command == "add-parent":
-        from .add_parent import main as m
-        return m(list(rest))
-
-    if command == "rank":
-        from .rank_results import main as m
-        return m(list(rest))
-
-    if command == "complexity":
-        from .rank import main as m
-        return m(list(rest))
-
-    if command == "surrogate":
-        from .surrogate import main as m
-        return m(list(rest))
-
-    if command == "validation-set":
-        from .validation_set import main as m
-        return m(list(rest))
-
-    if command == "novelty":
-        from .novelty import main as m
-        return m(list(rest))
-
-    if command == "scaffold-baseline":
-        from .scaffold_baseline import main as m
-        return m(list(rest))
-
-    if command == "sync":
-        from .sync import main as m
-        return m(list(rest))
-
-    if command == "seed-variance":
-        from .seed_variance import main as m
-        return m(rest)
-
-    if command == "save-results":
-        from .save_results import main as m
-        return m(rest)
-
-    if command == "peek-db":
-        from .peek_db import main as m
-        return m(rest)
-
-    if command == "braf":
-        from .braf import main as m
-        return m(rest)
-
-    if command == "consistency":
-        from .consistency import main as m
-        return m(rest)
-
-    if command == "uncertainty":
-        from .uncertainty import main as m
-        return m(list(rest))
-
-    if command == "ml-benchmark":
-        from .ml_benchmark import main as m
-        return m(list(rest))
-
-    if command == "rspi-alpha":
-        from .rspi_alpha import main as m
-        return m(list(rest))
-
-    if command == "dude":
-        from .dude import main as m
-        return m(list(rest))
-
-    if command == "ensemble":
-        from .ensemble import main as m
-        return m(list(rest))
-
-    if command == "admet":
-        from .admet import main as m
-        return m(list(rest))
-
-    if command == "indices":
-        from .selectivity_indices import main as m
-        return m(list(rest))
-
-    if command == "conformal":
-        from .conformal import main as m
-        return m(list(rest))
-
-    if command == "dashboard":
-        from .dashboard import main as m
-        return m(list(rest))
-
-    if command == "figures":
-        from .figures import main as m
-        return m(list(rest))
-
-    if command == "mmp":
-        from .mmp import main as m
-        return m(list(rest))
-
-    if command == "evaluate":
-        from .evaluate import main as m
-        return m(list(rest))
-
-    if command == "baselines":
-        from .baselines import main as m
-        return m(list(rest))
-
-    if command == "cascade":
-        from .cascade import main as m
-        return m(list(rest))
-
-    if command == "al-multiseed":
-        from .cascade import main_multiseed as m
-        return m(list(rest))
-
-    if command == "import-legacy":
-        from .import_legacy import main as m
-        return m(list(rest))
-
-    if command == "merge":
-        from .merge_results import main as m
-        return m(list(rest))
-
-    if command == "merge-db":
-        from .merge_db import main as m
-        return m(list(rest))
-
-    if command == "report":
-        from .run_report import main as m
-        return m(list(rest))
-
+    """โหลดโมดูลเมื่อมีการเรียกคำสั่ง เพื่อให้ help เปิดได้โดยไม่โหลด dependencies."""
+    module_name = COMMAND_MODULES.get(command)
+    if module_name is None:
+        raise ValueError("ไม่รู้จักขั้นตอน: {}".format(command))
     if command == "doctor":
         return run_doctor(rest)
 
-    raise ValueError("ไม่รู้จักขั้นตอน: {}".format(command))
+    module = import_module(module_name)
+    if module_name == "src.worker":
+        return module.main(["run" if command == "dock" else command, *rest])
+    if command == "al-multiseed":
+        return module.main_multiseed(list(rest))
+    return module.main(list(rest))
 
 
 def force_utf8_output() -> None:
-    """
-    บังคับให้ stdout/stderr เป็น UTF-8 เสมอ
-
-    ทำไมต้องบังคับ
-    ------------------------------------------------------------------
-    บน Windows เมื่อผลลัพธ์ไม่ได้ออกหน้าจอโดยตรง — เช่น `| more`,
-    `> ไฟล์.txt` หรือส่งต่อให้โปรแกรมอื่น — Python จะเลิกใช้ UTF-8
-    แล้วกลับไปใช้ encoding ของเครื่อง (มักเป็น cp1252) ซึ่งเขียนอักษรไทย
-    ไม่ได้เลย โปรแกรมจึงพังด้วย UnicodeEncodeError ทั้งที่ยังไม่ได้ทำอะไรผิด
-
-        UnicodeEncodeError: 'charmap' codec can't encode characters
-
-    ข้อความทุกบรรทัดของโปรแกรมนี้เป็นภาษาไทย ถ้าปล่อยไว้เท่ากับ
-    ใช้ redirect ไม่ได้เลย ซึ่งเป็นวิธีที่ผู้ใช้ต้องใช้เวลาจะเก็บผล
-    ไว้ส่งให้คนอื่นดู หรือแนบไปในรายงาน
-
-    errors="replace" เป็นตาข่ายรองชั้นสุดท้าย เผื่อเจอปลายทางที่แปลก
-    จริง ๆ — ยอมให้ตัวอักษรบางตัวเพี้ยน ดีกว่าทั้งคำสั่งพังทั้งอัน
-    """
+    """ใช้ UTF-8 เพื่อให้ Windows redirect ข้อความภาษาไทยได้."""
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is None:
@@ -498,21 +281,17 @@ def force_utf8_output() -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     force_utf8_output()
     args = list(sys.argv[1:] if argv is None else argv)
-    known = {name for name, _m, _d in STEPS}
 
     if not args or args[0] in {"-h", "--help", "help"}:
         build_parser().print_help()
         return 0
 
     command = args[0]
-    if command not in known:
+    if command not in COMMAND_MODULES:
         print("ไม่รู้จักขั้นตอน '{}'\n".format(command))
         build_parser().print_help()
         return 2
 
-    # ดักเฉพาะ SetupError เท่านั้น ไม่ดัก Exception ทั้งหมด
-    # เพราะถ้ากลบบั๊กจริงไว้ใต้ข้อความสวย ๆ จะหาสาเหตุไม่เจอเลย
-    # ซึ่งแย่กว่า traceback น่าเกลียดมาก
     from .errors import SetupError
     try:
         return dispatch(command, args[1:])

@@ -28,7 +28,6 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-import numpy as np
 
 try:
     import yaml
@@ -199,7 +198,6 @@ def main():
     print(f"\n{'ท่า':>4}  {'คะแนน':>10}  {'RMSD (A)':>10}   ผล")
     print("-" * 46)
     for i in range(n_conf):
-        pose = Chem.Mol(multi, confId=i) if n_conf > 1 else multi
         single = Chem.Mol(multi)
         single.RemoveAllConformers()
         single.AddConformer(multi.GetConformer(i), assignId=True)

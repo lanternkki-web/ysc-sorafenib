@@ -1,29 +1,5 @@
 # -*- coding: utf-8 -*-
-"""
-cascade.py — กลยุทธ์เลือกโมเลกุลมา dock และการวัดผล (ตอนที่ 7)
-
-คำถามที่โมดูลนี้ตอบ
----------------------------------------------------------------------------
-"ถ้าเลือกโมเลกุลมา dock อย่างฉลาด จะเจอตัวที่ดีได้ครบพอ ๆ กับการ dock ทุกตัว
- โดยใช้เวลาเครื่องน้อยกว่ามากไหม"
-
-docking ทั้งไลบรารีใช้เวลาหลายวัน ถ้าเลือก dock แค่ส่วนหนึ่งแล้วยังเจอ
-โมเลกุลที่ดีที่สุดได้เกือบครบ แปลว่าเราประหยัดเวลาไปได้จริง
-ตัวเลขที่ตอบคำถามนี้คือ recall@K ที่งบประมาณต่าง ๆ ไม่ใช่ความแม่นของโมเดล
-
-ทำไมต้องมี random เป็นเส้นฐาน
----------------------------------------------------------------------------
-ถ้าไม่มีเส้นฐาน กราฟ recall ที่สวยงามก็ตีความไม่ได้ เพราะการสุ่มเฉย ๆ
-ก็ได้ recall สูงอยู่แล้วเมื่องบมากพอ สิ่งที่ต้องพิสูจน์คือกลยุทธ์ที่ฉลาด
-"ชนะการสุ่ม" ที่งบเท่ากัน ไม่ใช่แค่ "ได้ recall สูง"
-
-ถ้าผลออกมาว่าไม่ชนะ นั่นก็เป็นผลที่ต้องรายงานตามตรง
-
-🔴 ชุดกลยุทธ์ถูกตรึงไว้ใน config.yaml ตั้งแต่ก่อนเห็นผล
----------------------------------------------------------------------------
-การเพิ่มกลยุทธ์ที่หกหลังเห็นว่าห้าตัวแรกแพ้ random คือการเลือกคำตอบที่อยากได้
-ไม่ใช่การวัดผล โมดูลนี้จึงอ่านรายชื่อกลยุทธ์จาก config ไม่ให้ใส่เพิ่มกลางทาง
-"""
+"""เปรียบเทียบกลยุทธ์ active learning ด้วย recall ของสารอันดับต้นและการทดลองหลาย seed"""
 
 from __future__ import annotations
 
@@ -33,11 +9,14 @@ import random
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 import numpy as np
 
 from .errors import SetupError
+
+if TYPE_CHECKING:
+    from .evaluate import Interval
 
 # ชุดกลยุทธ์ทั้งหมดที่โมดูลนี้รู้จัก — ตรงกับ active_learning.strategies ใน config
 STRATEGY_NAMES: tuple[str, ...] = (
@@ -369,7 +348,7 @@ def paired_diff_vs_random(
     seed: int,
     baseline: str = "random",
     alpha: float = 0.05,
-) -> dict[str, list["Interval"]]:
+) -> dict[str, list[Interval]]:
     """
     ส่วนต่างของ recall เทียบเส้นฐาน จับคู่ที่ seed เดียวกัน ทุกงบ
 
@@ -382,7 +361,7 @@ def paired_diff_vs_random(
 
     ถ้าช่วงคร่อมศูนย์ แปลว่ายังสรุปไม่ได้ว่าชนะ — ต้องรายงานตามตรง
     """
-    from .evaluate import Interval, bootstrap_ci
+    from .evaluate import bootstrap_ci
 
     if baseline not in by_strategy:
         raise ValueError(
@@ -426,7 +405,7 @@ def multiseed_recall(
     seeds: Sequence[int],
     bootstrap_rounds: int,
     boot_seed: int,
-) -> tuple[dict[str, MultiSeedResult], dict[str, list["Interval"]]]:
+) -> tuple[dict[str, MultiSeedResult], dict[str, list[Interval]]]:
     """
     รันทุกกลยุทธ์ซ้ำที่หลาย seed แล้วคืน (ค่าเฉลี่ย+ช่วง, ส่วนต่างเทียบ random)
 
@@ -702,7 +681,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def format_multiseed(
     aggregates: Mapping[str, MultiSeedResult],
-    diffs: Mapping[str, Sequence["Interval"]],
+    diffs: Mapping[str, Sequence[Interval]],
     *,
     k: int,
     seeds: Sequence[int],

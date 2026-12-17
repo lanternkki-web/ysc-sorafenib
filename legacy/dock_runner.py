@@ -324,7 +324,7 @@ def main():
     if times:
         mean = sum(times) / len(times)
         print(f"เฉลี่ย {mean:.1f} วินาที/งาน -> ประมาณ {workers / mean * 3600:.0f} งาน/ชั่วโมง")
-        print(f"==> ใช้ตัวเลขนี้คำนวณงบ docking ทั้งโครงงาน")
+        print("==> ใช้ตัวเลขนี้คำนวณงบ docking ทั้งโครงงาน")
     if _stop.is_set():
         print("หยุดกลางคัน -- รันคำสั่งเดิมซ้ำได้เลย มันจะไปต่อจากเดิม")
 

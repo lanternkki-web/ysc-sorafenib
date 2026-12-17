@@ -28,8 +28,8 @@ rank.py — อัลกอริทึมจัดอันดับหลา�
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Mapping, Sequence
 
 Point = tuple[float, float]
 
@@ -555,7 +555,6 @@ def complexity_benchmark(
     ข้าม naive เมื่อข้อมูลใหญ่เกิน include_naive_above เพราะ O(n²) ที่ n=20,000
     ต้องเทียบ 400 ล้านคู่ ใช้เวลาหลายนาทีโดยไม่ได้ข้อมูลเพิ่ม
     """
-    import random as _random
     import time as _time
 
     rows: list[dict[str, Any]] = []

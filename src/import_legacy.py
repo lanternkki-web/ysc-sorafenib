@@ -38,7 +38,6 @@ import argparse
 import csv
 import io
 import sys
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence

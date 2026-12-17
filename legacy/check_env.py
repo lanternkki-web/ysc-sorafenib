@@ -74,7 +74,7 @@ def check_vina():
         line = (out.stdout or out.stderr).strip().splitlines()[0]
         print(f"  ✅ {line}")
         print(f"     ที่อยู่: {exe}")
-        print(f"     ** จดบรรทัดนี้ลงเมธอด **")
+        print("     ** จดบรรทัดนี้ลงเมธอด **")
         return exe
     except Exception as e:
         print(f"  ❌ เรียกใช้ไม่ได้: {e}")

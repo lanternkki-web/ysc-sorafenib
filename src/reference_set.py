@@ -64,6 +64,7 @@ from .db import load_config
 from .etl_chembl import stratified_reference_set
 from .funnel import Funnel
 from .standardize import StandardizationError, standardize_smiles
+from .worklist_csv import write_ligand_table
 
 # 🔴 มีสองโมดูลที่ผลิตตาราง IC50 และทั้งสองใช้ชื่อคอลัมน์คนละชุด
 #
@@ -493,22 +494,7 @@ WORKLIST_FIELDS = ["ligand_id", "ligand_pdbqt", "receptor", "seed"]
 def write_ligand_csv(
     rows: Sequence[Mapping[str, Any]], path: str | Path
 ) -> Path:
-    """
-    เขียนไฟล์ที่ legacy/prepare_ligands.py รับได้
-
-    สคริปต์นั้นต้องการคอลัมน์ ligand_id และ smiles เท่านั้น (ใช้ DictReader)
-    คอลัมน์อื่นติดไปด้วยได้และมีประโยชน์ เพราะเก็บ pAct ไว้ในไฟล์เดียวกับ
-    SMILES ที่ dock จริง ทำให้ตอนคำนวณเปอร์เซ็นไทล์ไม่ต้องไปตามหาแหล่งอ้างอิงอีก
-    """
-    p = Path(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    # utf-8-sig เพื่อให้ Excel บน Windows ภาษาไทยอ่านไม่เพี้ยน
-    with open(p, "w", newline="", encoding="utf-8-sig") as fh:
-        w = csv.DictWriter(fh, fieldnames=LIGAND_FIELDS, extrasaction="ignore")
-        w.writeheader()
-        for r in rows:
-            w.writerow({k: r.get(k, "") for k in LIGAND_FIELDS})
-    return p
+    return write_ligand_table(rows, path, LIGAND_FIELDS)
 
 
 def write_worklist(

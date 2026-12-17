@@ -51,7 +51,7 @@ import sqlite3
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Sequence
 from urllib.request import pathname2url
 
 from .errors import SetupError
